@@ -74,6 +74,13 @@ Add to `opencode.json`:
 }
 ```
 
+For automatic capture, install the session-capture plugin — it records a
+`session-<date>-<id>` entity whenever an OpenCode session goes idle:
+
+```bash
+make install-plugin   # copies opencode-plugin/distill-capture.ts into ~/.config/opencode/plugins/
+```
+
 ### VS Code
 Add to `.vscode/mcp.json`:
 ```json
