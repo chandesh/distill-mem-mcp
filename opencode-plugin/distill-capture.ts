@@ -3,10 +3,28 @@
 // stores a short summary as a `session-…` entity; the agent still records
 // decisions per the Memory section in AGENTS.md.
 
+import { appendFileSync } from "node:fs"
+import { join } from "node:path"
+
 const MCP_URL = process.env.DISTILL_MEM_URL ?? "http://127.0.0.1:8181/mcp"
 const MIN_USER_MESSAGES = 2
 const MAX_OBSERVATIONS = 6
 const TRANSCRIPT_CHARS = 6000
+/** A session is idle once no event carried its ID for this long. */
+const IDLE_GRACE_MS = 120_000
+const SWEEP_MS = 30_000
+const DEBUG_LOG =
+  process.env.DISTILL_CAPTURE_LOG ??
+  join(process.env.HOME ?? "", ".local/share/opencode", "distill-capture.log")
+
+function log(level: "INFO" | "ERROR", message: string): void {
+  try {
+    appendFileSync(DEBUG_LOG, `${new Date().toISOString()} ${level} ${message}\n`)
+  } catch {
+    // Diagnostics must never break capture.
+  }
+  if (level === "ERROR") console.error(`[distill-capture] ${message}`)
+}
 
 type PluginV2Context = {
   location: { directory: string }
@@ -28,9 +46,9 @@ type PluginV2Context = {
     }
   }
   event: {
-    subscribe(options: {
-      types: string[]
-      signal: AbortSignal
+    subscribe(options?: {
+      types?: string[]
+      signal?: AbortSignal
     }): AsyncIterable<any>
   }
 }
@@ -143,18 +161,26 @@ async function captureSession(
   inflight.add(sessionID)
   try {
     const storageKey = `captured/${sessionID}`
-    if (await ctx.storage.get(storageKey)) return
+    if (await ctx.storage.get(storageKey)) {
+      log("INFO", `skip ${sessionID}: already captured`)
+      return
+    }
 
     const session = await ctx.session.get({ sessionID })
-    if (session?.parentID) return // subagent: the parent session owns the context
+    if (session?.parentID) {
+      log("INFO", `skip ${sessionID}: subagent of ${session.parentID}`)
+      return
+    }
 
     const messages = await ctx.session.context({ sessionID })
     const userMessages = messages.filter((m) => messageText(m).role === "user").length
+    log("INFO", `capturing ${sessionID}: ${messages.length} messages, ${userMessages} user`)
     if (userMessages < MIN_USER_MESSAGES) return
 
     const directory: string =
       session?.location?.directory ?? session?.directory ?? ctx.location.directory
     const project = directory.split("/").filter(Boolean).pop() ?? "unknown"
+    log("INFO", `project=${project} directory=${directory}`)
     const title: string = session?.title ?? "untitled session"
     const shortID = sessionID.replace(/[^a-zA-Z0-9]/g, "").slice(-8)
     const day = new Date().toISOString().slice(0, 10)
@@ -175,7 +201,7 @@ async function captureSession(
         })
         observations = parseObservations(text).slice(0, MAX_OBSERVATIONS)
       } catch (error) {
-        console.error("[distill-capture] summary generation failed:", error)
+        log("ERROR", `summary generation failed: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
     if (observations.length === 0) {
@@ -202,9 +228,9 @@ async function captureSession(
     })
 
     await ctx.storage.set(storageKey, { at: Date.now() })
-    console.log(`[distill-capture] stored ${entityName} for ${project}`)
+    log("INFO", `stored ${entityName} for ${project} (${observations.length} observations)`)
   } catch (error) {
-    console.error("[distill-capture] capture failed:", error)
+    log("ERROR", `capture failed: ${error instanceof Error ? error.message : String(error)}`)
   } finally {
     inflight.delete(sessionID)
   }
@@ -213,17 +239,58 @@ async function captureSession(
 export default {
   id: "distill-capture",
   setup(ctx: PluginV2Context) {
-    const controller = new AbortController()
     const inflight = new Set<string>()
-    void (async () => {
-      for await (const event of ctx.event.subscribe({
-        types: ["session.idle"],
-        signal: controller.signal,
-      })) {
-        const sessionID: string | undefined = event?.data?.sessionID
-        if (sessionID) void captureSession(ctx, sessionID, inflight)
+    const seenTypes = new Set<string>()
+    const lastSeen = new Map<string, number>()
+    log("INFO", "setup: subscribing to the event stream")
+    // Sweep: capture a session once it has been quiet for IDLE_GRACE_MS.
+    // This does not depend on any particular idle event being delivered.
+    const sweep = setInterval(() => {
+      const now = Date.now()
+      for (const [sessionID, seenAt] of lastSeen) {
+        if (now - seenAt < IDLE_GRACE_MS) continue
+        lastSeen.delete(sessionID)
+        log("INFO", `sweep: ${sessionID} quiet, capturing`)
+        void captureSession(ctx, sessionID, inflight)
       }
-    })().catch((error) => console.error("[distill-capture] event loop failed:", error))
-    return () => controller.abort()
+    }, SWEEP_MS)
+    let disposed = false
+    void (async () => {
+      // No `types` filter: on this server version a filtered subscription ends
+      // immediately (probed 2026-11-30); match the event type client-side.
+      // The server also closes idle streams, so reconnect with backoff.
+      let backoffMs = 1_000
+      while (!disposed) {
+        try {
+          for await (const event of ctx.event.subscribe()) {
+            backoffMs = 1_000
+            const type: string | undefined = event?.type
+            if (type && !seenTypes.has(type)) {
+              seenTypes.add(type)
+              log("INFO", `event type seen: ${type}`)
+            }
+            const sessionID: string | undefined = event?.data?.sessionID
+            if (!sessionID) continue
+            lastSeen.set(sessionID, Date.now())
+            if (type === "session.idle") {
+              log("INFO", `event session.idle sessionID=${sessionID}`)
+              lastSeen.delete(sessionID)
+              void captureSession(ctx, sessionID, inflight)
+            }
+          }
+          log("INFO", "event stream ended; reconnecting")
+        } catch (error) {
+          log("ERROR", `event stream failed: ${error instanceof Error ? error.message : String(error)}`)
+        }
+        if (disposed) break
+        await new Promise((resolve) => setTimeout(resolve, backoffMs))
+        backoffMs = Math.min(backoffMs * 2, 60_000)
+      }
+    })()
+    return () => {
+      disposed = true
+      clearInterval(sweep)
+      log("INFO", "setup cleanup: plugin unloading")
+    }
   },
 }
