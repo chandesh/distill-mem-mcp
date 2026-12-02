@@ -1,12 +1,27 @@
-// distill-capture — guarantees project memory is written to the distill-mem
-// MCP server even when the agent forgets. On every session going idle it
-// stores a short summary as a `session-…` entity; the agent still records
-// decisions per the Memory section in AGENTS.md.
+// distill-capture — writes project memory without waiting for the agent.
+// Tool results are posted to /ingest immediately. A background pass turns
+// those events into short facts. The next session starts with the index.
 
 import { appendFileSync } from "node:fs"
 import { join } from "node:path"
 
-const MCP_URL = process.env.DISTILL_MEM_URL ?? "http://127.0.0.1:8181/mcp"
+const MCP_URL = process.env.DISTILL_MEM_URL ?? "http://localhost:8181/mcp"
+const REST_URL = MCP_URL.replace(/\/mcp\/?$/, "")
+/** Separate model for background notes, e.g. ollama/qwen2.5-coder:7b. */
+const OBSERVER_MODEL = process.env.DISTILL_OBSERVER_MODEL?.trim()
+/** Optional OpenAI-compatible endpoint, e.g. http://localhost:3838/v1. */
+const OBSERVER_URL = process.env.DISTILL_OBSERVER_URL?.trim().replace(/\/+$/, "")
+const OBSERVER_TIMEOUT_MS = 120_000
+const NOISE_TOOLS = new Set([
+  "read",
+  "glob",
+  "grep",
+  "list",
+  "ls",
+  "file_search",
+  "webfetch",
+  "websearch",
+])
 const MIN_USER_MESSAGES = 2
 const MAX_OBSERVATIONS = 6
 const TRANSCRIPT_CHARS = 6000
@@ -35,8 +50,14 @@ type PluginV2Context = {
   session: {
     get(input: { sessionID: string }): Promise<any>
     context(input: { sessionID: string }): Promise<any[]>
+    hook?(name: string, callback: (event: any) => void | Promise<void>): Promise<unknown>
+    instructions?: {
+      entry: {
+        put(input: { sessionID: string; key: string; value: string }): Promise<void>
+      }
+    }
   }
-  model?: { default(): { providerID: string; modelID: string } | undefined }
+  model?: { default(): any }
   experimental?: {
     generate?: {
       text(input: {
@@ -50,6 +71,9 @@ type PluginV2Context = {
       types?: string[]
       signal?: AbortSignal
     }): AsyncIterable<any>
+  }
+  tool?: {
+    hook(name: string, callback: (event: any) => void): Promise<unknown>
   }
 }
 
@@ -179,7 +203,7 @@ async function captureSession(
 
     const directory: string =
       session?.location?.directory ?? session?.directory ?? ctx.location.directory
-    const project = directory.split("/").filter(Boolean).pop() ?? "unknown"
+    const project = projectName(directory)
     log("INFO", `project=${project} directory=${directory}`)
     const title: string = session?.title ?? "untitled session"
     const shortID = sessionID.replace(/[^a-zA-Z0-9]/g, "").slice(-8)
@@ -187,18 +211,18 @@ async function captureSession(
     const entityName = `session-${day}-${shortID}`
 
     let observations: string[] = []
-    const defaultModel = ctx.model?.default?.()
-    if (defaultModel && ctx.experimental?.generate?.text) {
+    const model = observerModel(session?.model ?? ctx.model?.default?.())
+    if (model || OBSERVER_URL) {
       try {
-        const { text } = await ctx.experimental.generate.text({
-          model: { providerID: defaultModel.providerID, id: defaultModel.modelID },
-          prompt:
-            "Summarize this coding session for a project memory store. Return ONLY a JSON " +
+        const text = await generateObserverText(
+          ctx,
+          "Summarize this coding session for a project memory store. Return ONLY a JSON " +
             "array of up to 5 short strings, each one atomic fact worth remembering later " +
             "(goal, decisions, outcomes, follow-ups). Omit small talk and anything git " +
             "history would show.\n\nSession transcript (tail):\n" +
             summarizeTranscript(messages),
-        })
+          model,
+        )
         observations = parseObservations(text).slice(0, MAX_OBSERVATIONS)
       } catch (error) {
         log("ERROR", `summary generation failed: ${error instanceof Error ? error.message : String(error)}`)
@@ -236,6 +260,262 @@ async function captureSession(
   }
 }
 
+function projectName(directory?: string): string {
+  if (!directory) return "unknown"
+  return directory.split(/[\\/]/).filter(Boolean).pop() ?? "unknown"
+}
+
+/** `ctx.model.default()` wraps the model in `{data}`; a session carries a plain ref. */
+function resolveModel(selected: any): { providerID: string; id: string } | undefined {
+  const model = selected?.data ?? selected
+  const id = model?.id ?? model?.modelID
+  if (!model?.providerID || !id) return undefined
+  return { providerID: model.providerID, id }
+}
+
+function observerModel(selected: any): { providerID: string; id: string } | undefined {
+  // With a URL, OBSERVER_MODEL is the endpoint's model id, not a provider/model.
+  if (!OBSERVER_URL && OBSERVER_MODEL) {
+    const slash = OBSERVER_MODEL.indexOf("/")
+    if (slash > 0 && slash < OBSERVER_MODEL.length - 1) {
+      return {
+        providerID: OBSERVER_MODEL.slice(0, slash),
+        id: OBSERVER_MODEL.slice(slash + 1),
+      }
+    }
+  }
+  return resolveModel(selected)
+}
+
+let discoveredModel: string | undefined
+
+/** Use the configured model, else the first model the endpoint reports. */
+async function observerEndpointModel(): Promise<string> {
+  if (OBSERVER_MODEL) return OBSERVER_MODEL
+  if (discoveredModel) return discoveredModel
+  if (!OBSERVER_URL) throw new Error("no observer model")
+  const response = await fetch(`${OBSERVER_URL}/models`, {
+    signal: AbortSignal.timeout(5_000),
+  })
+  if (!response.ok) throw new Error(`observer models ${response.status}`)
+  const body = (await response.json()) as { data?: Array<{ id?: string }> }
+  const id = body.data?.find((model) => model.id)?.id
+  if (!id) throw new Error("observer endpoint has no models")
+  discoveredModel = id
+  return id
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timeout`)), ms)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
+}
+
+let endpointRetryAt = 0
+let endpointFallbackLogged = false
+
+async function generateObserverText(
+  ctx: PluginV2Context,
+  prompt: string,
+  selected: { providerID: string; id: string } | undefined,
+): Promise<string> {
+  if (OBSERVER_URL && Date.now() >= endpointRetryAt) {
+    try {
+      const response = await fetch(`${OBSERVER_URL}/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model: await observerEndpointModel(),
+          temperature: 0,
+          stream: false,
+          messages: [{ role: "user", content: prompt }],
+        }),
+        signal: AbortSignal.timeout(OBSERVER_TIMEOUT_MS),
+      })
+      if (!response.ok) throw new Error(`observer endpoint ${response.status}`)
+      const body = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string } }>
+      }
+      return body.choices?.[0]?.message?.content ?? ""
+    } catch (error) {
+      endpointRetryAt = Date.now() + 5 * 60_000
+      if (!endpointFallbackLogged) {
+        endpointFallbackLogged = true
+        log(
+          "ERROR",
+          `observer endpoint failed: ${error instanceof Error ? error.message : String(error)}; ` +
+            "falling back to the OpenCode model for 5 minutes",
+        )
+      }
+      if (!selected || !ctx.experimental?.generate?.text) throw error
+    }
+  }
+  if (!selected || !ctx.experimental?.generate?.text) throw new Error("no observer model")
+  const result = await withTimeout(
+    ctx.experimental.generate.text({ model: selected, prompt }),
+    OBSERVER_TIMEOUT_MS,
+    "observer",
+  )
+  return result.text
+}
+
+function toolName(event: any): string {
+  if (typeof event?.tool === "string") return event.tool
+  if (typeof event?.tool?.name === "string") return event.tool.name
+  if (typeof event?.name === "string") return event.name
+  return ""
+}
+
+let loggedToolShape = false
+
+async function ingestTool(ctx: PluginV2Context, event: any): Promise<void> {
+  const name = toolName(event)
+  if (!name) {
+    if (!loggedToolShape) {
+      loggedToolShape = true
+      log("INFO", `tool event keys: ${Object.keys(event ?? {}).join(",")}`)
+    }
+    return
+  }
+  if (NOISE_TOOLS.has(name.toLowerCase()) || name.toLowerCase().includes("distill")) return
+  const sessionID: string | undefined = event?.sessionID ?? event?.sessionId
+  let directory = ctx.location.directory
+  if (sessionID) {
+    const session = await ctx.session.get({ sessionID }).catch(() => undefined)
+    directory = session?.location?.directory ?? session?.directory ?? directory
+  }
+  const failed = event?.status === "error"
+  const response = await fetch(`${REST_URL}/ingest`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      hook_event_name: "PostToolUse",
+      tool_name: name,
+      tool_input: event?.input ?? event?.args ?? {},
+      tool_response: failed ? event?.error?.message ?? "error" : event?.result ?? event?.output,
+      is_error: failed,
+      session_id: sessionID,
+      cwd: directory,
+    }),
+    signal: AbortSignal.timeout(2000),
+  })
+  if (!response.ok) log("ERROR", `ingest ${name} failed: ${response.status}`)
+}
+
+let draining = false
+let retryAt = 0
+
+async function drainPending(ctx: PluginV2Context): Promise<void> {
+  if (draining) return
+  if (Date.now() < retryAt) return
+  draining = true
+  try {
+    const pending = await fetch(`${REST_URL}/events/pending`, { signal: AbortSignal.timeout(2000) })
+    if (!pending.ok) return
+    const body = (await pending.json()) as { events?: Array<{ id: number; project: string; kind: string; payload: unknown }> }
+    const events = body.events ?? []
+    if (events.length === 0) return
+    if (!OBSERVER_URL && !ctx.experimental?.generate?.text) {
+      log("INFO", "drain skipped: no generate API")
+      return
+    }
+    const byProject = new Map<string, typeof events>()
+    for (const event of events) {
+      const rows = byProject.get(event.project) ?? []
+      rows.push(event)
+      byProject.set(event.project, rows)
+    }
+    for (const [project, rows] of byProject) {
+      const payload = rows[0]?.payload as { session_id?: string } | undefined
+      const session = payload?.session_id
+        ? await ctx.session.get({ sessionID: payload.session_id }).catch(() => undefined)
+        : undefined
+      const model = observerModel(session?.model ?? ctx.model?.default?.())
+      if (!model && !OBSERVER_URL) {
+        log("INFO", `drain skipped ${project}: no model`)
+        continue
+      }
+      const transcript = rows
+        .map((row) => `${row.kind} ${JSON.stringify(row.payload).slice(0, 500)}`)
+        .join("\n")
+        .slice(0, 6000)
+      const text = await generateObserverText(
+        ctx,
+        "Turn these tool events into memory facts. Return ONLY a JSON array of up to 5 objects " +
+          '{type, title, fact}. type is "decision", "change", or "gotcha". title is under 12 words. ' +
+          "fact is one sentence. Omit reads, searches, and anything git history would show. " +
+          "If nothing is worth keeping, return [].\n\n" +
+          transcript,
+        model,
+      )
+      const observed = await fetch(`${REST_URL}/observe`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ project, eventIds: rows.map((row) => row.id), text }),
+        signal: AbortSignal.timeout(2000),
+      })
+      if (!observed.ok) throw new Error(`observe ${project} failed: ${observed.status}`)
+      const body = (await observed.json().catch(() => ({}))) as { parsed?: boolean }
+      if (body.parsed === false) throw new Error(`observe ${project}: unparsed output`)
+      log("INFO", `observed ${rows.length} events for ${project}`)
+    }
+    retryAt = 0
+  } catch (error) {
+    retryAt = Date.now() + 5 * 60_000
+    log("ERROR", `drain failed: ${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    draining = false
+  }
+}
+
+let drainTimer: ReturnType<typeof setTimeout> | undefined
+
+function scheduleDrain(ctx: PluginV2Context): void {
+  if (drainTimer) return
+  drainTimer = setTimeout(() => {
+    drainTimer = undefined
+    void drainPending(ctx)
+  }, 5_000)
+}
+
+const primed = new Set<string>()
+
+async function injectIndex(ctx: PluginV2Context, event: any): Promise<void> {
+  const sessionID: string | undefined = event?.sessionID
+  if (!sessionID || primed.has(sessionID)) return
+  primed.add(sessionID)
+  try {
+    const session = await ctx.session.get({ sessionID }).catch(() => undefined)
+    const directory = session?.location?.directory ?? session?.directory ?? ctx.location.directory
+    const project = projectName(directory)
+    const response = await fetch(
+      `${REST_URL}/context?project=${encodeURIComponent(project)}&budget=1200`,
+      { signal: AbortSignal.timeout(1500) },
+    )
+    if (!response.ok) return
+    const markdown = await response.text()
+    if (!markdown.includes("- [")) return
+    const block =
+      `${markdown}\nCall distill-mem get for a row only when its title matches the current task.`
+    event.system?.push?.({ type: "text", text: block })
+    await ctx.session.instructions?.entry.put({ sessionID, key: "distill-mem", value: block })
+    log("INFO", `injected index for ${project} session ${sessionID}`)
+  } catch (error) {
+    // One try per session. Retrying on every tool round would stall the agent.
+    log("ERROR", `inject failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 export default {
   id: "distill-capture",
   setup(ctx: PluginV2Context) {
@@ -245,7 +525,29 @@ export default {
     log("INFO", "setup: subscribing to the event stream")
     // Sweep: capture a session once it has been quiet for IDLE_GRACE_MS.
     // This does not depend on any particular idle event being delivered.
+    if (ctx.tool?.hook) {
+      void ctx.tool.hook("execute.after", (event) => {
+        void ingestTool(ctx, event)
+          .then(() => scheduleDrain(ctx))
+          .catch((error) =>
+            log("ERROR", `ingest failed: ${error instanceof Error ? error.message : String(error)}`),
+          )
+      })
+      log("INFO", "tool capture hooked")
+    } else {
+      log("INFO", "tool.hook missing; tool capture disabled")
+    }
+    if (ctx.session.hook) {
+      void ctx.session.hook("context", (event) => injectIndex(ctx, event))
+      void ctx.session.hook("compaction", (event) => {
+        if (event?.sessionID) primed.delete(event.sessionID)
+      })
+      log("INFO", "context injection hooked")
+    } else {
+      log("INFO", "session.hook missing; index injection disabled")
+    }
     const sweep = setInterval(() => {
+      void drainPending(ctx)
       const now = Date.now()
       for (const [sessionID, seenAt] of lastSeen) {
         if (now - seenAt < IDLE_GRACE_MS) continue
@@ -290,6 +592,7 @@ export default {
     return () => {
       disposed = true
       clearInterval(sweep)
+      if (drainTimer) clearTimeout(drainTimer)
       log("INFO", "setup cleanup: plugin unloading")
     }
   },
