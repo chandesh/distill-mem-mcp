@@ -41,6 +41,13 @@ SQLite, WAL mode, foreign keys. FTS5 virtual tables with triggers. Scope by proj
 - express: HTTP routing (transitive via SDK).
 - Dev: typescript, tsx, vitest, biome, @types/*.
 
-## Consolidation (phase 2, stub)
+## Consolidation
 
-Providers: none (default), anthropic (Haiku-class), ollama. Monthly token budget cap. Pipeline: summarize unconsolidated events into session summaries, extract durable facts, merge near-duplicates, supersede contradicted facts, decay/archive stale items. Not implemented in v1; `make consolidate` prints notice.
+Consolidation is implemented in `src/core/observe.ts`. The plugin calls
+`POST /drain`; the server groups pending events by project and sends one bounded
+transcript per project to an OpenAI-compatible endpoint (`DISTILL_MEM_LLM_URL`:
+local `llama.cpp` or a remote provider). It parses up to five typed facts
+(`decision`, `change`, `gotcha`) and writes them transactionally as `fact: …`
+entities and observations. Events are marked consolidated only when the reply
+parses cleanly; unparseable or partially invalid batches stay pending for retry.
+The server owns the model connection; clients never call it.

@@ -7,7 +7,7 @@ flowchart LR
   A[Agentic tool] -- MCP /mcp --> S[distill-mem-mcp]
   A -- hooks --> H[capture.sh / session-start.sh]
   H -- HTTP --> S
-  P[OpenCode plugin] -- /ingest /drain /llm/chat /context --> S
+  P[OpenCode plugin] -- /mcp /ingest /drain /llm/chat /context --> S
   S --> DB[(SQLite WAL\n/data/distill.db\nDocker volume)]
   S --> L[Token ledger]
   S -- OpenAI-compatible HTTP --> M[Observer LLM\nllama.cpp or remote]

@@ -34,7 +34,7 @@ export DISTILL_MEM_LLM_CTX DISTILL_MEM_LLM_READY_TIMEOUT DISTILL_MEM_LLM_STATE_D
 
 .DEFAULT_GOAL := help
 
-.PHONY: help init build up start down restart rebuild logs ps shell health dev test lint typecheck check db-shell backup restore stats mcp-add mcp-add-stdio mcp-inspect hooks-print install-plugin clean nuke consolidate llm-build llm-start llm-stop llm-status llm-logs llm-warn
+.PHONY: help init build up start down restart rebuild logs ps shell health dev test lint typecheck check db-shell backup restore stats mcp-add mcp-add-stdio mcp-inspect hooks-print install-plugin clean nuke llm-build llm-start llm-stop llm-status llm-logs llm-warn
 
 install-plugin: ## Install the OpenCode session-capture plugin into ~/.config/opencode/plugins
 	@scripts/install-opencode-plugin.sh
@@ -209,7 +209,4 @@ nuke: ## Remove containers and the data volume (with confirmation)
 	  docker compose down --volumes --remove-orphans 2>/dev/null || true; \
 	  echo "Nuked."; \
 	else echo "Aborted."; fi
-
-consolidate: ## (stub) Run consolidation
-	@echo "not implemented in v1"
 
