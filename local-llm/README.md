@@ -1,0 +1,87 @@
+# Local LLM for the observer (optional)
+
+The distill-mem observer can turn captured tool events into memory facts with a
+local model instead of the OpenCode session model. This directory holds the
+launcher; the model and the `llama.cpp` build stay out of git.
+
+## Prerequisites
+
+- A `llama.cpp` build with support for your model architecture (Gemma 4 needs a
+  build from April 2026 or newer; older builds fail with
+  `unknown model architecture: 'gemma4'`).
+- A GGUF model file on disk.
+- `curl` on the host.
+
+## Build llama.cpp
+
+```bash
+git clone https://github.com/ggml-org/llama.cpp local-llm/llama.cpp
+cmake -S local-llm/llama.cpp -B local-llm/llama.cpp/build \
+  -DCMAKE_BUILD_TYPE=Release -DGGML_METAL=ON -DLLAMA_OPENSSL=OFF
+cmake --build local-llm/llama.cpp/build --config Release -j
+```
+
+Drop `-DGGML_METAL=ON` on non-macOS hosts. The launcher finds
+`local-llm/llama.cpp/build/bin/llama-server` automatically, or use
+`DISTILL_MEM_LLM_BIN` / a `llama-server` on `PATH`.
+
+## Configure
+
+Add to the repo `.env` (see `.env.example`):
+
+```bash
+DISTILL_MEM_LLM_MODEL_PATH=/absolute/path/to/model.gguf
+# DISTILL_MEM_LLM_HOST=localhost
+# DISTILL_MEM_LLM_PORT=3838
+# DISTILL_MEM_LLM_ENABLED=true
+# DISTILL_MEM_LLM_BIN=/path/to/llama-server
+```
+
+The endpoint is `http://${DISTILL_MEM_LLM_HOST}:${DISTILL_MEM_LLM_PORT}/v1`.
+
+## Run
+
+```bash
+make llm-start    # start (reuses a healthy server)
+make llm-status   # health and ownership
+make llm-logs     # last 40 log lines
+make llm-stop     # stop only a server this repo started
+```
+
+`make start`, `make up`, `make restart`, and `make dev` also start it
+best-effort. If it fails, the stack still starts and prints a warning; the
+observer falls back to the OpenCode model.
+
+Tell the OpenCode plugin where the endpoint is (in the environment that starts
+OpenCode, not the MCP container):
+
+```bash
+export DISTILL_OBSERVER_URL=http://localhost:3838/v1
+opencode service restart
+```
+
+`DISTILL_OBSERVER_MODEL` is optional; when unset the plugin uses the first model
+reported by `/v1/models`.
+
+## Behaviour
+
+- If something is already healthy on the port, it is reused and never killed.
+- If the port is held by an unhealthy or unknown process, startup fails with a
+  clear message instead of spawning a second server.
+- `make down` stops the LLM only when this repo started it; `KEEP_LLM=1 make down`
+  leaves it running.
+- The server binds the configured host only (loopback by default) and has no
+  auth. Do not expose it on the network.
+
+## Troubleshooting
+
+- **Model path invalid** — `make llm-start` prints `model not found` or
+  `model is not readable`; fix `DISTILL_MEM_LLM_MODEL_PATH`.
+- **Port in use** — something else holds the port. `make llm-status`; stop the
+  other process or change `DISTILL_MEM_LLM_PORT`.
+- **`localhost` mismatch** — `localhost` can resolve to `::1` first. The health
+  check tries `localhost`, `127.0.0.1`, and `::1`, but if the server binds one
+  family only, set `DISTILL_MEM_LLM_HOST=127.0.0.1`.
+- **Unknown model architecture** — rebuild `llama.cpp` (see above).
+- **Docker** — the MCP container cannot start a host model server. Use the Make
+  targets on the host; the container is only the memory server.
