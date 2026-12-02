@@ -132,4 +132,19 @@ describe('local LLM lifecycle script', () => {
       await new Promise<void>((resolve) => blocker.close(() => resolve()));
     }
   }, 20_000);
+
+  it('llm-build skips when DISTILL_MEM_LLM_BIN is executable', () => {
+    const result = spawnSync(
+      'make',
+      [
+        '--no-print-directory',
+        'llm-build',
+        `DISTILL_MEM_LLM_BIN=${bin}`,
+        `LLAMA_BIN=${join(dir, 'missing-llama-server')}`,
+      ],
+      { cwd: process.cwd(), encoding: 'utf8', timeout: 30_000 },
+    );
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('using DISTILL_MEM_LLM_BIN');
+  });
 });

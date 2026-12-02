@@ -43,16 +43,18 @@ help: ## Show this help
 
 llm-build: ## Clone and build llama.cpp for the local LLM (skips when already available)
 	@set -e; \
-	if [ -n "$(DISTILL_MEM_LLM_BIN)" ] && [ -x "$(DISTILL_MEM_LLM_BIN)" ]; then \
+	if [ -n "$(DISTILL_MEM_LLM_BIN)" ]; then \
+	  [ -x "$(DISTILL_MEM_LLM_BIN)" ] || { echo "DISTILL_MEM_LLM_BIN is not executable: $(DISTILL_MEM_LLM_BIN)" >&2; exit 1; }; \
 	  echo "using DISTILL_MEM_LLM_BIN=$(DISTILL_MEM_LLM_BIN)"; \
 	elif [ -x "$(LLAMA_BIN)" ]; then \
 	  echo "llama-server already built at $(LLAMA_BIN)"; \
 	else \
 	  command -v git >/dev/null 2>&1 || { echo "git is required to build llama.cpp" >&2; exit 1; }; \
 	  command -v cmake >/dev/null 2>&1 || { echo "cmake is required; install it (brew install cmake / apt install cmake)" >&2; exit 1; }; \
-	  if [ ! -d "$(LLAMA_DIR)/.git" ]; then git clone --depth 1 $(LLAMA_REPO) $(LLAMA_DIR); fi; \
+	  if [ ! -f "$(LLAMA_DIR)/CMakeLists.txt" ]; then git clone --depth 1 $(LLAMA_REPO) $(LLAMA_DIR); fi; \
 	  cmake -S $(LLAMA_DIR) -B $(LLAMA_DIR)/build -DCMAKE_BUILD_TYPE=Release $(LLAMA_GPU) -DLLAMA_OPENSSL=OFF; \
 	  cmake --build $(LLAMA_DIR)/build --config Release -j; \
+	  [ -x "$(LLAMA_BIN)" ] || { echo "build did not produce $(LLAMA_BIN)" >&2; exit 1; }; \
 	fi
 
 llm-start: ## Start the local LLM (reuses a healthy server)
@@ -78,10 +80,11 @@ llm-warn:
 init: ## Copy .env.example to .env if missing, install deps, build the local LLM when configured
 	@if [ ! -f .env ]; then cp .env.example .env; echo "Created .env"; fi
 	npm ci
-	@if [ -n "$(DISTILL_MEM_LLM_MODEL_PATH)" ] || [ "$(LLM_SETUP)" = "1" ]; then \
+	@case "$(DISTILL_MEM_LLM_ENABLED)" in false|0|no|off) llm_off=1 ;; *) llm_off= ;; esac; \
+	if [ -z "$$llm_off" ] && [ -n "$(DISTILL_MEM_LLM_MODEL_PATH)" ]; then \
 	  $(MAKE) --no-print-directory llm-build || echo "WARNING: local LLM build failed; fix the error above and run 'make llm-build'"; \
 	else \
-	  echo "Skipping local LLM build (set DISTILL_MEM_LLM_MODEL_PATH in .env, then run 'make llm-build')"; \
+	  echo "Skipping local LLM build (disabled or no model path; run 'make llm-build' to force)"; \
 	fi
 
 build: ## Build the Docker image

@@ -13,7 +13,6 @@ coverage
 
 # Local LLM: build tree, weights, runtime state
 local-llm/llama.cpp/
-local-llm/models/
 local-llm/llm-model/
 local-llm/**/*.gguf
 local-llm/*.log
