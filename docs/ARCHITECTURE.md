@@ -7,7 +7,7 @@ flowchart LR
   A[Agentic Tool] -- MCP /mcp --> S[distill-mem-mcp]
   A -- hooks --> H[capture.sh / session-start.sh]
   H -- HTTP --> S
-  S --> DB[(SQLite WAL\n./data/distill.db)]
+  S --> DB[(SQLite WAL\n/data/distill.db\nDocker volume)]
   S --> L[Token ledger]
 ```
 
@@ -33,9 +33,9 @@ sequenceDiagram
 
 - **Entrypoint** `src/server.ts`: transport selection (http/stdio).
 - **MCP tools** `src/mcp/tools.ts`: remember, relate, search, get, supersede, forget, stats.
-- **REST** `src/http/routes.ts`: health, ingest, context, stats.
+- **REST** `src/http/routes.ts`: health, ingest, events/pending, observe, drain, llm/chat, context, stats.
 - **DB** `src/db`: schema, migrations, FTS5.
-- **Core** `src/core`: capture, retrieve, tokens, decay, consolidate (stub).
+- **Core** `src/core`: capture, retrieve, tokens, decay, observe/drain. The server owns the optional LLM (`llm.ts`); clients never call it.
 
 ## Data flow for memory injection
 

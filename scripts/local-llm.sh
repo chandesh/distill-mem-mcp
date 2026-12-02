@@ -114,7 +114,8 @@ cmd_start() {
   fi
 
   mkdir -p "$STATE_DIR"
-  : >"$LOG_FILE"
+  # Keep the previous run's log for after-the-fact debugging instead of truncating it.
+  if [ -f "$LOG_FILE" ]; then mv -f "$LOG_FILE" "$LOG_FILE.1"; fi
   nohup "$ROOT/local-llm/run_llm_locally.sh" >>"$LOG_FILE" 2>&1 &
   local pid=$!
   echo "$pid" >"$PID_FILE"

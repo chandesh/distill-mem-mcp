@@ -28,6 +28,12 @@ const DEBUG_LOG =
   process.env.DISTILL_CAPTURE_LOG ??
   join(process.env.HOME ?? "", ".local/share/opencode", "distill-capture.log")
 
+/** The server enforces DISTILL_API_KEY on every route except /health. */
+export function apiHeaders(base: Record<string, string> = {}): Record<string, string> {
+  const key = process.env.DISTILL_API_KEY
+  return key ? { ...base, "x-api-key": key } : { ...base }
+}
+
 function log(level: "INFO" | "ERROR", message: string): void {
   try {
     appendFileSync(DEBUG_LOG, `${new Date().toISOString()} ${level} ${message}\n`)
@@ -80,11 +86,11 @@ let initialized: Promise<void> | undefined
 async function mcpCall(method: string, params?: object): Promise<any> {
   const response = await fetch(MCP_URL, {
     method: "POST",
-    headers: {
+    headers: apiHeaders({
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
       ...(mcpSessionID ? { "mcp-session-id": mcpSessionID } : {}),
-    },
+    }),
     body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcID, method, params }),
   })
   const sessionHeader = response.headers.get("mcp-session-id")
@@ -292,7 +298,7 @@ async function serverObserverText(prompt: string): Promise<string | undefined> {
   try {
     const response = await fetch(`${REST_URL}/llm/chat`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: apiHeaders({ "content-type": "application/json" }),
       body: JSON.stringify({ prompt }),
       signal: AbortSignal.timeout(OBSERVER_TIMEOUT_MS),
     })
@@ -363,7 +369,7 @@ async function ingestTool(ctx: PluginV2Context, event: any): Promise<void> {
   const failed = event?.status === "error"
   const response = await fetch(`${REST_URL}/ingest`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: apiHeaders({ "content-type": "application/json" }),
     body: JSON.stringify({
       hook_event_name: "PostToolUse",
       tool_name: name,
@@ -389,6 +395,7 @@ async function drainPending(): Promise<void> {
     // The server owns the model and the event batch; this is one round trip.
     const response = await fetch(`${REST_URL}/drain`, {
       method: "POST",
+      headers: apiHeaders(),
       signal: AbortSignal.timeout(OBSERVER_TIMEOUT_MS + 10_000),
     })
     if (response.status === 503) {
@@ -445,7 +452,7 @@ async function injectIndex(ctx: PluginV2Context, event: any): Promise<void> {
     const project = projectName(directory)
     const response = await fetch(
       `${REST_URL}/context?project=${encodeURIComponent(project)}&budget=1200`,
-      { signal: AbortSignal.timeout(1500) },
+      { headers: apiHeaders(), signal: AbortSignal.timeout(1500) },
     )
     if (!response.ok) return
     const markdown = await response.text()

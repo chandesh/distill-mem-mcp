@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -101,6 +101,14 @@ describe('local LLM lifecycle script', () => {
     const stopped = run(['stop']);
     expect(stopped.status).toBe(0);
     expect(run(['status']).stdout).toContain('down');
+  });
+
+  it('rotates the previous log instead of erasing it', () => {
+    mkdirSync(state, { recursive: true });
+    writeFileSync(join(state, 'llm.log'), 'previous run\n');
+    const started = run(['start']);
+    expect(started.status).toBe(0);
+    expect(readFileSync(join(state, 'llm.log.1'), 'utf8')).toContain('previous run');
   });
 
   it('does nothing when disabled', () => {

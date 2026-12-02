@@ -110,9 +110,9 @@ down: ## Stop the stack, keep data (KEEP_LLM=1 leaves the local LLM running)
 	docker compose down
 	@if [ "$(KEEP_LLM)" = "1" ]; then echo "KEEP_LLM=1: leaving the local LLM running"; else $(LLM) stop; fi
 
-restart: ## Restart the container (no rebuild) and show the HTTP endpoint
+restart: ## Recreate the container so .env changes apply (no rebuild)
 	@$(LLM) start || $(MAKE) --no-print-directory llm-warn
-	docker compose restart
+	docker compose up -d --force-recreate
 	@for i in $$(seq 1 30); do \
 	  if curl -sf http://localhost:$(PORT)/health >/dev/null 2>&1; then \
 	    echo "HTTP endpoint: http://localhost:$(PORT)"; \

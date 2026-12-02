@@ -3,7 +3,7 @@ import type Database from 'better-sqlite3';
 import express from 'express';
 import { getConfig } from '../config.js';
 import { cleanHookPayload, deriveProject } from '../core/capture.js';
-import { generateText, llmEnabled } from '../core/llm.js';
+import { generateText, LlmUnavailableError, llmEnabled } from '../core/llm.js';
 import { applyObserverText, drainPendingEvents, listPendingEvents } from '../core/observe.js';
 import { buildContextMarkdown, logTokenLedger } from '../core/retrieve.js';
 import { estimateTokens } from '../core/tokens.js';
@@ -143,14 +143,25 @@ export function createRouter(db: Database.Database, dbPath: string): express.Rou
     draining = true;
     log('info', 'drain start');
     try {
-      const result = await drainPendingEvents(db, (prompt) => generateText(prompt, config));
+      const result = await drainPendingEvents(db, (prompt, timeoutMs) =>
+        generateText(prompt, {
+          ...config,
+          DISTILL_MEM_LLM_TIMEOUT_MS: Math.min(timeoutMs, config.DISTILL_MEM_LLM_TIMEOUT_MS),
+        }),
+      );
       log(
         'info',
         `drain done projects=${result.projects} events=${result.events} ` +
-          `stored=${result.stored} unparsed=${result.unparsed}`,
+          `stored=${result.stored} unparsed=${result.unparsed} rejected=${result.rejected}` +
+          `${result.timedOut ? ' timedOut' : ''}`,
       );
       res.json(result);
     } catch (err) {
+      if (err instanceof LlmUnavailableError) {
+        log('error', `drain unavailable: ${String(err)}`);
+        res.status(503).json({ error: 'llm endpoint not reachable' });
+        return;
+      }
       log('error', `drain failed: ${String(err)}`);
       res.status(502).json({ error: String(err) });
     } finally {
@@ -174,6 +185,11 @@ export function createRouter(db: Database.Database, dbPath: string): express.Rou
       log('debug', `llm chat prompt_chars=${prompt.length}`);
       res.json({ text: await generateText(prompt, config) });
     } catch (err) {
+      if (err instanceof LlmUnavailableError) {
+        log('error', `llm chat unavailable: ${String(err)}`);
+        res.status(503).json({ error: 'llm endpoint not reachable' });
+        return;
+      }
       log('error', `llm chat failed: ${String(err)}`);
       res.status(502).json({ error: String(err) });
     }

@@ -27,7 +27,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for diagrams and flow.
 - Hot path makes no LLM calls.
 - `search` returns a compact index only; full details via `get`.
 - `/context` hard-enforces a token budget (default 1200), truncating by rank.
-- Optional LLM consolidation is stubbed (`make consolidate`).
+- Optional LLM consolidation runs on the server through any OpenAI-compatible endpoint (`POST /drain`); clients never call the model directly.
 
 ## Tools
 
@@ -86,7 +86,9 @@ make install-plugin   # copies opencode-plugin/distill-capture.ts into ~/.config
 
 The background observer runs on the server: the plugin only talks to distill-mem,
 and the server calls whichever OpenAI-compatible endpoint `DISTILL_MEM_LLM_URL`
-names. No environment variable is needed in the shell that starts OpenCode.
+names. No LLM variable is needed in the shell that starts OpenCode. If you set
+`DISTILL_API_KEY`, export it in that shell too — the plugin sends it as
+`x-api-key`, and the server rejects every route except `/health` without it.
 
 Point the server at the local model in `.env`:
 
@@ -97,7 +99,7 @@ DISTILL_MEM_LLM_MODEL=gemma-4-e4b                          # optional; else firs
 
 Any remote OpenAI-compatible provider works too — set its URL, model, and
 `DISTILL_MEM_LLM_API_KEY`. When the endpoint is unreachable, the server returns
-an error and the plugin falls back to the OpenCode session model.
+503 and the plugin falls back to the OpenCode session model for five minutes.
 
 ### VS Code
 Add to `.vscode/mcp.json`:
