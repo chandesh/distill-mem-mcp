@@ -158,10 +158,11 @@ make llm-stop     # stop only a server this repo started
 `make down` leaves an externally started server alone; `KEEP_LLM=1 make down`
 leaves even an owned one running. Set `DISTILL_MEM_LLM_ENABLED=false` to opt out.
 
-`make logs` follows the container and `local-llm/llm.log` together. The server
-logs the observer path to stderr at `info` (`drain start`, `drain done …`) and
-per-request detail at `debug` (`ingest …`, `llm chat …`). Set
-`DISTILL_LOG_LEVEL=debug` in `.env` to see every request, then
+`make logs` follows both streams with a prefix: `[mcp]` for distill-mem and
+`[llm]` for the model server. The server logs the observer path at `info`
+(`drain start`, `llm request model=… chars=…`, `llm response … ms=…`,
+`drain done …`) and per-request detail at `debug` (`ingest …`, `llm chat …`).
+Set `DISTILL_LOG_LEVEL=debug` in `.env` to see every request, then
 `docker compose up -d` to apply it.
 
 The MCP container cannot start a host model server, so with Docker use the Make

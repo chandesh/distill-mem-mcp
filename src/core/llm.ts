@@ -3,6 +3,7 @@
  * connection so clients only ever talk to distill-mem.
  */
 import { type Config, getConfig } from '../config.js';
+import { createLogger } from '../log.js';
 
 let discovered: { url: string; model: string } | undefined;
 
@@ -43,6 +44,9 @@ export async function generateText(prompt: string, config: Config = getConfig())
   if (!config.DISTILL_MEM_LLM_URL) throw new Error('llm endpoint not configured');
   const base = baseUrl(config);
   const model = await resolveModel(config, base);
+  const started = Date.now();
+  const log = createLogger(config);
+  log('info', `llm request model=${model} chars=${prompt.length}`);
   const response = await fetch(`${base}/chat/completions`, {
     method: 'POST',
     headers: headers(config),
@@ -60,5 +64,6 @@ export async function generateText(prompt: string, config: Config = getConfig())
   };
   const text = body.choices?.[0]?.message?.content;
   if (typeof text !== 'string') throw new Error('llm response had no content');
+  log('info', `llm response chars=${text.length} ms=${Date.now() - started}`);
   return text;
 }

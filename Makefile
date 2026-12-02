@@ -128,9 +128,10 @@ rebuild: ## Rebuild the image and recreate the container
 	$(MAKE) build
 	$(MAKE) up
 
-logs: ## Follow container and local LLM logs (Ctrl-C stops both)
-	@docker compose logs -f & \
-	tail -n 0 -F "$(LLM_LOG_FILE)" 2>/dev/null & \
+logs: ## Follow distill-mem [mcp] and local LLM [llm] logs
+	@if [ -t 1 ]; then c1='\033[36m'; c2='\033[35m'; c0='\033[0m'; else c1=; c2=; c0=; fi; \
+	docker compose logs -f --tail=20 --no-log-prefix 2>/dev/null | while IFS= read -r line; do printf "$${c1}[mcp]$${c0} %s\n" "$$line"; done & \
+	tail -n 20 -F "$(LLM_LOG_FILE)" 2>/dev/null | while IFS= read -r line; do printf "$${c2}[llm]$${c0} %s\n" "$$line"; done & \
 	wait
 
 ps: ## Show container status
