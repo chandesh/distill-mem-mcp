@@ -58,7 +58,8 @@ make llm-stop     # stop only a server this repo started
 
 `make start`, `make up`, `make restart`, and `make dev` also start it
 best-effort. If it fails, the stack still starts and prints a warning; the
-observer falls back to the OpenCode model.
+session summary falls back to the OpenCode model, and consolidation retries
+after its five-minute backoff.
 
 The server, not the OpenCode plugin, calls the endpoint. Set it in `.env` (the
 container reads it from there):
@@ -78,8 +79,8 @@ to distill-mem.
   clear message instead of spawning a second server.
 - `make down` stops the LLM only when this repo started it; `KEEP_LLM=1 make down`
   leaves it running.
-- The server binds the configured host only (loopback by default) and has no
-  auth. Do not expose it on the network.
+- The server binds the configured host only (`0.0.0.0` by default, so the
+  container can reach it) and has no auth. Do not expose it on the network.
 
 ## Troubleshooting
 
