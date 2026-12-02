@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3';
 import express from 'express';
 import { getConfig } from '../config.js';
 import { cleanHookPayload, deriveProject } from '../core/capture.js';
+import { applyObserverText, listPendingEvents } from '../core/observe.js';
 import { buildContextMarkdown, logTokenLedger } from '../core/retrieve.js';
 import { estimateTokens } from '../core/tokens.js';
 
@@ -89,6 +90,35 @@ export function createRouter(db: Database.Database, dbPath: string): express.Rou
     } catch (err) {
       res.status(500).json({ error: String(err), ms: Date.now() - start });
     }
+  });
+
+  router.get('/events/pending', (req, res) => {
+    const project = req.query.project ? String(req.query.project) : undefined;
+    const events = listPendingEvents(db, project).map((row) => {
+      let payload: unknown = row.payload;
+      try {
+        payload = JSON.parse(row.payload);
+      } catch {
+        payload = row.payload;
+      }
+      return { ...row, payload };
+    });
+    res.json({ events });
+  });
+
+  router.post('/observe', (req, res) => {
+    const body = (req.body ?? {}) as { project?: unknown; eventIds?: unknown; text?: unknown };
+    const project = typeof body.project === 'string' ? body.project : '';
+    const text = typeof body.text === 'string' ? body.text : '';
+    const eventIds = Array.isArray(body.eventIds)
+      ? body.eventIds.filter((id): id is number => typeof id === 'number')
+      : [];
+    if (!project || eventIds.length === 0) {
+      res.status(400).json({ error: 'project and eventIds required' });
+      return;
+    }
+    const result = applyObserverText(db, project, eventIds, text);
+    res.json(result);
   });
 
   router.get('/context', (req, res) => {

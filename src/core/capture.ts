@@ -2,10 +2,14 @@ import { createHash } from 'node:crypto';
 
 const NOISE_TOOLS = new Set([
   'Read',
+  'read',
   'read_file',
   'Glob',
+  'glob',
   'Grep',
+  'grep',
   'LS',
+  'list',
   'list_dir',
   'list_directory',
   'file_search',
