@@ -3,12 +3,16 @@ import type Database from 'better-sqlite3';
 import express from 'express';
 import { getConfig } from '../config.js';
 import { cleanHookPayload, deriveProject } from '../core/capture.js';
+import { generateText, LlmUnavailableError, llmEnabled } from '../core/llm.js';
+import { applyObserverText, drainPendingEvents, listPendingEvents } from '../core/observe.js';
 import { buildContextMarkdown, logTokenLedger } from '../core/retrieve.js';
 import { estimateTokens } from '../core/tokens.js';
+import { createLogger } from '../log.js';
 
 export function createRouter(db: Database.Database, dbPath: string): express.Router {
   const router = express.Router();
   const config = getConfig();
+  const log = createLogger(config);
 
   function authMiddleware(
     req: express.Request,
@@ -78,6 +82,7 @@ export function createRouter(db: Database.Database, dbPath: string): express.Rou
         tokensOut: cleanedTokens,
         note: `ingest cleaning (${cleaned.kind})`,
       });
+      log('debug', `ingest project=${project} kind=${cleaned.kind} id=${info.lastInsertRowid}`);
       res.json({
         accepted: true,
         id: Number(info.lastInsertRowid),
@@ -87,7 +92,106 @@ export function createRouter(db: Database.Database, dbPath: string): express.Rou
         savedTokens,
       });
     } catch (err) {
+      log('error', `ingest failed: ${String(err)}`);
       res.status(500).json({ error: String(err), ms: Date.now() - start });
+    }
+  });
+
+  router.get('/events/pending', (req, res) => {
+    const project = req.query.project ? String(req.query.project) : undefined;
+    const events = listPendingEvents(db, project).map((row) => {
+      let payload: unknown = row.payload;
+      try {
+        payload = JSON.parse(row.payload);
+      } catch {
+        payload = row.payload;
+      }
+      return { ...row, payload };
+    });
+    res.json({ events });
+  });
+
+  router.post('/observe', (req, res) => {
+    const body = (req.body ?? {}) as { project?: unknown; eventIds?: unknown; text?: unknown };
+    const project = typeof body.project === 'string' ? body.project : '';
+    const text = typeof body.text === 'string' ? body.text : '';
+    const eventIds = Array.isArray(body.eventIds)
+      ? body.eventIds.filter((id): id is number => typeof id === 'number')
+      : [];
+    if (!project || eventIds.length === 0) {
+      res.status(400).json({ error: 'project and eventIds required' });
+      return;
+    }
+    const result = applyObserverText(db, project, eventIds, text);
+    res.json(result);
+  });
+
+  // The server own the LLM connection; clients only ask it to consolidate.
+  let draining = false;
+
+  router.post('/drain', async (_req, res) => {
+    if (!llmEnabled(config)) {
+      log('debug', 'drain skipped: llm endpoint not configured');
+      res.status(503).json({ error: 'llm endpoint not configured' });
+      return;
+    }
+    if (draining) {
+      log('debug', 'drain skipped: already running');
+      res.status(409).json({ error: 'drain already running' });
+      return;
+    }
+    draining = true;
+    log('info', 'drain start');
+    try {
+      const result = await drainPendingEvents(db, (prompt, timeoutMs) =>
+        generateText(prompt, {
+          ...config,
+          DISTILL_MEM_LLM_TIMEOUT_MS: Math.min(timeoutMs, config.DISTILL_MEM_LLM_TIMEOUT_MS),
+        }),
+      );
+      log(
+        'info',
+        `drain done projects=${result.projects} events=${result.events} ` +
+          `stored=${result.stored} unparsed=${result.unparsed} rejected=${result.rejected}` +
+          `${result.timedOut ? ' timedOut' : ''}`,
+      );
+      res.json(result);
+    } catch (err) {
+      if (err instanceof LlmUnavailableError) {
+        log('error', `drain unavailable: ${String(err)}`);
+        res.status(503).json({ error: 'llm endpoint not reachable' });
+        return;
+      }
+      log('error', `drain failed: ${String(err)}`);
+      res.status(502).json({ error: String(err) });
+    } finally {
+      draining = false;
+    }
+  });
+
+  // Session summaries: the client sends the prompt, the server talks to the LLM.
+  router.post('/llm/chat', async (req, res) => {
+    const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt : '';
+    if (!prompt) {
+      res.status(400).json({ error: 'prompt required' });
+      return;
+    }
+    if (!llmEnabled(config)) {
+      log('debug', 'llm chat skipped: llm endpoint not configured');
+      res.status(503).json({ error: 'llm endpoint not configured' });
+      return;
+    }
+    try {
+      log('debug', `llm chat prompt_chars=${prompt.length}`);
+      res.json({ text: await generateText(prompt, config) });
+    } catch (err) {
+      if (err instanceof LlmUnavailableError) {
+        log('error', `llm chat unavailable: ${String(err)}`);
+        res.status(503).json({ error: 'llm endpoint not reachable' });
+        return;
+      }
+      log('error', `llm chat failed: ${String(err)}`);
+      res.status(502).json({ error: String(err) });
     }
   });
 

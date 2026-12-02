@@ -11,5 +11,12 @@ coverage
 .scratch
 .codegraph
 
+# Local LLM: build tree, weights, runtime state
+local-llm/llama.cpp/
+local-llm/llm-model/
+local-llm/**/*.gguf
+local-llm/*.log
+local-llm/*.pid
+
 # Agent plan docs stay local
 docs/superpowers/

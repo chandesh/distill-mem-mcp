@@ -91,6 +91,48 @@ describe('integration', () => {
     expect(text).toContain('myproj');
   });
 
+  it('stores observer facts in the session index and clears the pending event', async () => {
+    const ingested = await fetch(`${baseUrl}/ingest`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        hook_event_name: 'PostToolUse',
+        tool_name: 'edit',
+        tool_input: { file: 'src/auth.ts' },
+        tool_response: 'updated login',
+        cwd: '/tmp/obsproj',
+      }),
+    });
+    const eventId = (await ingested.json()).id as number;
+
+    const pending = await fetch(`${baseUrl}/events/pending?project=obsproj`);
+    expect(pending.status).toBe(200);
+    const pendingIds = ((await pending.json()).events as Array<{ id: number }>).map((e) => e.id);
+    expect(pendingIds).toContain(eventId);
+
+    const observed = await fetch(`${baseUrl}/observe`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        project: 'obsproj',
+        eventIds: [eventId],
+        text: '[{"type":"decision","title":"Use hash dedupe","fact":"Observations are deduped by content hash."}]',
+      }),
+    });
+    expect(observed.status).toBe(200);
+    const body = (await observed.json()) as { stored: number };
+    expect(body.stored).toBe(1);
+
+    const again = await fetch(`${baseUrl}/events/pending?project=obsproj`);
+    const againIds = ((await again.json()).events as Array<{ id: number }>).map((e) => e.id);
+    expect(againIds).not.toContain(eventId);
+
+    const ctx = await fetch(`${baseUrl}/context?project=obsproj&budget=1200`);
+    const text = await ctx.text();
+    expect(text).toContain('Use hash dedupe');
+    expect(text).toContain('decision');
+  });
+
   it('mcp remember/search/get', async () => {
     const client = new Client({ name: 'test', version: '1.0.0' });
     const transport = new StreamableHTTPClientTransport(new URL(`${baseUrl}/mcp`));
