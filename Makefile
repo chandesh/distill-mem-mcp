@@ -14,6 +14,7 @@ ifndef PORT
 endif
 
 LLM := ./scripts/local-llm.sh
+LLM_LOG_FILE ?= $(if $(DISTILL_MEM_LLM_STATE_DIR),$(DISTILL_MEM_LLM_STATE_DIR),local-llm)/llm.log
 
 # Local llama.cpp build used by the optional observer.
 LLAMA_DIR ?= local-llm/llama.cpp
@@ -127,8 +128,10 @@ rebuild: ## Rebuild the image and recreate the container
 	$(MAKE) build
 	$(MAKE) up
 
-logs: ## Follow container logs
-	docker compose logs -f
+logs: ## Follow container and local LLM logs (Ctrl-C stops both)
+	@docker compose logs -f & \
+	tail -n 0 -F "$(LLM_LOG_FILE)" 2>/dev/null & \
+	wait
 
 ps: ## Show container status
 	docker compose ps

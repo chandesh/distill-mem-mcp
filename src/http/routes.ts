@@ -7,10 +7,12 @@ import { generateText, llmEnabled } from '../core/llm.js';
 import { applyObserverText, drainPendingEvents, listPendingEvents } from '../core/observe.js';
 import { buildContextMarkdown, logTokenLedger } from '../core/retrieve.js';
 import { estimateTokens } from '../core/tokens.js';
+import { createLogger } from '../log.js';
 
 export function createRouter(db: Database.Database, dbPath: string): express.Router {
   const router = express.Router();
   const config = getConfig();
+  const log = createLogger(config);
 
   function authMiddleware(
     req: express.Request,
@@ -80,6 +82,7 @@ export function createRouter(db: Database.Database, dbPath: string): express.Rou
         tokensOut: cleanedTokens,
         note: `ingest cleaning (${cleaned.kind})`,
       });
+      log('debug', `ingest project=${project} kind=${cleaned.kind} id=${info.lastInsertRowid}`);
       res.json({
         accepted: true,
         id: Number(info.lastInsertRowid),
@@ -89,6 +92,7 @@ export function createRouter(db: Database.Database, dbPath: string): express.Rou
         savedTokens,
       });
     } catch (err) {
+      log('error', `ingest failed: ${String(err)}`);
       res.status(500).json({ error: String(err), ms: Date.now() - start });
     }
   });
@@ -127,18 +131,27 @@ export function createRouter(db: Database.Database, dbPath: string): express.Rou
 
   router.post('/drain', async (_req, res) => {
     if (!llmEnabled(config)) {
+      log('debug', 'drain skipped: llm endpoint not configured');
       res.status(503).json({ error: 'llm endpoint not configured' });
       return;
     }
     if (draining) {
+      log('debug', 'drain skipped: already running');
       res.status(409).json({ error: 'drain already running' });
       return;
     }
     draining = true;
+    log('info', 'drain start');
     try {
       const result = await drainPendingEvents(db, (prompt) => generateText(prompt, config));
+      log(
+        'info',
+        `drain done projects=${result.projects} events=${result.events} ` +
+          `stored=${result.stored} unparsed=${result.unparsed}`,
+      );
       res.json(result);
     } catch (err) {
+      log('error', `drain failed: ${String(err)}`);
       res.status(502).json({ error: String(err) });
     } finally {
       draining = false;
@@ -153,12 +166,15 @@ export function createRouter(db: Database.Database, dbPath: string): express.Rou
       return;
     }
     if (!llmEnabled(config)) {
+      log('debug', 'llm chat skipped: llm endpoint not configured');
       res.status(503).json({ error: 'llm endpoint not configured' });
       return;
     }
     try {
+      log('debug', `llm chat prompt_chars=${prompt.length}`);
       res.json({ text: await generateText(prompt, config) });
     } catch (err) {
+      log('error', `llm chat failed: ${String(err)}`);
       res.status(502).json({ error: String(err) });
     }
   });
