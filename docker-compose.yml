@@ -5,7 +5,7 @@ services:
     container_name: distill-mem
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${DISTILL_PORT:-8181}:${DISTILL_PORT:-8181}"
+      - "127.0.0.1:${DISTILL_PORT:-8181}:${DISTILL_PORT:-8181}" # Docker needs an IP here; clients may use localhost
     environment:
       - DISTILL_TRANSPORT=http
       - DISTILL_HOST=0.0.0.0
@@ -14,7 +14,7 @@ services:
       - DISTILL_API_KEY=${DISTILL_API_KEY:-}
       - DISTILL_DEFAULT_BUDGET=${DISTILL_DEFAULT_BUDGET:-1200}
     volumes:
-      - ./data:/data
+      - distill_data:/data
     deploy:
       resources:
         limits:
@@ -25,3 +25,7 @@ services:
       timeout: 3s
       retries: 3
       start_period: 5s
+
+volumes:
+  distill_data:
+    name: distill_data
