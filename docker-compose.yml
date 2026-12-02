@@ -13,6 +13,13 @@ services:
       - DISTILL_DB_PATH=/data/distill.db
       - DISTILL_API_KEY=${DISTILL_API_KEY:-}
       - DISTILL_DEFAULT_BUDGET=${DISTILL_DEFAULT_BUDGET:-1200}
+      - DISTILL_MEM_LLM_URL=${DISTILL_MEM_LLM_URL-http://host.docker.internal:3838/v1}
+      - DISTILL_MEM_LLM_MODEL=${DISTILL_MEM_LLM_MODEL:-}
+      - DISTILL_MEM_LLM_API_KEY=${DISTILL_MEM_LLM_API_KEY:-}
+      - DISTILL_MEM_LLM_ENABLED=${DISTILL_MEM_LLM_ENABLED:-}
+      - DISTILL_MEM_LLM_TIMEOUT_MS=${DISTILL_MEM_LLM_TIMEOUT_MS:-120000}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - distill_data:/data
     deploy:

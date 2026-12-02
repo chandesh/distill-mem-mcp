@@ -7,10 +7,6 @@ import { join } from "node:path"
 
 const MCP_URL = process.env.DISTILL_MEM_URL ?? "http://localhost:8181/mcp"
 const REST_URL = MCP_URL.replace(/\/mcp\/?$/, "")
-/** Separate model for background notes, e.g. ollama/qwen2.5-coder:7b. */
-const OBSERVER_MODEL = process.env.DISTILL_OBSERVER_MODEL?.trim()
-/** Optional OpenAI-compatible endpoint, e.g. http://localhost:3838/v1. */
-const OBSERVER_URL = process.env.DISTILL_OBSERVER_URL?.trim().replace(/\/+$/, "")
 const OBSERVER_TIMEOUT_MS = 120_000
 const NOISE_TOOLS = new Set([
   "read",
@@ -211,22 +207,20 @@ async function captureSession(
     const entityName = `session-${day}-${shortID}`
 
     let observations: string[] = []
-    const model = observerModel(session?.model ?? ctx.model?.default?.())
-    if (model || OBSERVER_URL) {
-      try {
-        const text = await generateObserverText(
-          ctx,
-          "Summarize this coding session for a project memory store. Return ONLY a JSON " +
-            "array of up to 5 short strings, each one atomic fact worth remembering later " +
-            "(goal, decisions, outcomes, follow-ups). Omit small talk and anything git " +
-            "history would show.\n\nSession transcript (tail):\n" +
-            summarizeTranscript(messages),
-          model,
-        )
-        observations = parseObservations(text).slice(0, MAX_OBSERVATIONS)
-      } catch (error) {
-        log("ERROR", `summary generation failed: ${error instanceof Error ? error.message : String(error)}`)
-      }
+    const model = resolveModel(session?.model ?? ctx.model?.default?.())
+    try {
+      const text = await generateObserverText(
+        ctx,
+        "Summarize this coding session for a project memory store. Return ONLY a JSON " +
+          "array of up to 5 short strings, each one atomic fact worth remembering later " +
+          "(goal, decisions, outcomes, follow-ups). Omit small talk and anything git " +
+          "history would show.\n\nSession transcript (tail):\n" +
+          summarizeTranscript(messages),
+        model,
+      )
+      observations = parseObservations(text).slice(0, MAX_OBSERVATIONS)
+    } catch (error) {
+      log("ERROR", `summary generation failed: ${error instanceof Error ? error.message : String(error)}`)
     }
     if (observations.length === 0) {
       observations = [`Session "${title}" (${userMessages} user messages) ended without a summary.`]
@@ -273,38 +267,6 @@ function resolveModel(selected: any): { providerID: string; id: string } | undef
   return { providerID: model.providerID, id }
 }
 
-function observerModel(selected: any): { providerID: string; id: string } | undefined {
-  // With a URL, OBSERVER_MODEL is the endpoint's model id, not a provider/model.
-  if (!OBSERVER_URL && OBSERVER_MODEL) {
-    const slash = OBSERVER_MODEL.indexOf("/")
-    if (slash > 0 && slash < OBSERVER_MODEL.length - 1) {
-      return {
-        providerID: OBSERVER_MODEL.slice(0, slash),
-        id: OBSERVER_MODEL.slice(slash + 1),
-      }
-    }
-  }
-  return resolveModel(selected)
-}
-
-let discoveredModel: string | undefined
-
-/** Use the configured model, else the first model the endpoint reports. */
-async function observerEndpointModel(): Promise<string> {
-  if (OBSERVER_MODEL) return OBSERVER_MODEL
-  if (discoveredModel) return discoveredModel
-  if (!OBSERVER_URL) throw new Error("no observer model")
-  const response = await fetch(`${OBSERVER_URL}/models`, {
-    signal: AbortSignal.timeout(5_000),
-  })
-  if (!response.ok) throw new Error(`observer models ${response.status}`)
-  const body = (await response.json()) as { data?: Array<{ id?: string }> }
-  const id = body.data?.find((model) => model.id)?.id
-  if (!id) throw new Error("observer endpoint has no models")
-  discoveredModel = id
-  return id
-}
-
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`${label} timeout`)), ms)
@@ -324,42 +286,46 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 let endpointRetryAt = 0
 let endpointFallbackLogged = false
 
+/** Ask distill-mem to run the prompt. `undefined` means the server has no LLM configured. */
+async function serverObserverText(prompt: string): Promise<string | undefined> {
+  if (Date.now() < endpointRetryAt) return undefined
+  try {
+    const response = await fetch(`${REST_URL}/llm/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ prompt }),
+      signal: AbortSignal.timeout(OBSERVER_TIMEOUT_MS),
+    })
+    // 503 = the server has no observer endpoint; fall back quietly.
+    if (response.status === 503) {
+      endpointRetryAt = Date.now() + 5 * 60_000
+      return undefined
+    }
+    if (!response.ok) throw new Error(`distill-mem llm ${response.status}`)
+    const body = (await response.json()) as { text?: string }
+    if (typeof body.text !== "string") throw new Error("distill-mem llm returned no text")
+    return body.text
+  } catch (error) {
+    endpointRetryAt = Date.now() + 5 * 60_000
+    if (!endpointFallbackLogged) {
+      endpointFallbackLogged = true
+      log(
+        "ERROR",
+        `distill-mem llm failed: ${error instanceof Error ? error.message : String(error)}; ` +
+          "falling back to the OpenCode model for 5 minutes",
+      )
+    }
+    return undefined
+  }
+}
+
 async function generateObserverText(
   ctx: PluginV2Context,
   prompt: string,
   selected: { providerID: string; id: string } | undefined,
 ): Promise<string> {
-  if (OBSERVER_URL && Date.now() >= endpointRetryAt) {
-    try {
-      const response = await fetch(`${OBSERVER_URL}/chat/completions`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          model: await observerEndpointModel(),
-          temperature: 0,
-          stream: false,
-          messages: [{ role: "user", content: prompt }],
-        }),
-        signal: AbortSignal.timeout(OBSERVER_TIMEOUT_MS),
-      })
-      if (!response.ok) throw new Error(`observer endpoint ${response.status}`)
-      const body = (await response.json()) as {
-        choices?: Array<{ message?: { content?: string } }>
-      }
-      return body.choices?.[0]?.message?.content ?? ""
-    } catch (error) {
-      endpointRetryAt = Date.now() + 5 * 60_000
-      if (!endpointFallbackLogged) {
-        endpointFallbackLogged = true
-        log(
-          "ERROR",
-          `observer endpoint failed: ${error instanceof Error ? error.message : String(error)}; ` +
-            "falling back to the OpenCode model for 5 minutes",
-        )
-      }
-      if (!selected || !ctx.experimental?.generate?.text) throw error
-    }
-  }
+  const text = await serverObserverText(prompt)
+  if (text !== undefined) return text
   if (!selected || !ctx.experimental?.generate?.text) throw new Error("no observer model")
   const result = await withTimeout(
     ctx.experimental.generate.text({ model: selected, prompt }),
@@ -415,60 +381,39 @@ async function ingestTool(ctx: PluginV2Context, event: any): Promise<void> {
 let draining = false
 let retryAt = 0
 
-async function drainPending(ctx: PluginV2Context): Promise<void> {
+async function drainPending(): Promise<void> {
   if (draining) return
   if (Date.now() < retryAt) return
   draining = true
   try {
-    const pending = await fetch(`${REST_URL}/events/pending`, { signal: AbortSignal.timeout(2000) })
-    if (!pending.ok) return
-    const body = (await pending.json()) as { events?: Array<{ id: number; project: string; kind: string; payload: unknown }> }
-    const events = body.events ?? []
-    if (events.length === 0) return
-    if (!OBSERVER_URL && !ctx.experimental?.generate?.text) {
-      log("INFO", "drain skipped: no generate API")
+    // The server owns the model and the event batch; this is one round trip.
+    const response = await fetch(`${REST_URL}/drain`, {
+      method: "POST",
+      signal: AbortSignal.timeout(OBSERVER_TIMEOUT_MS + 10_000),
+    })
+    if (response.status === 503) {
+      // No server-side LLM configured; nothing to consolidate here.
+      retryAt = Date.now() + 5 * 60_000
       return
     }
-    const byProject = new Map<string, typeof events>()
-    for (const event of events) {
-      const rows = byProject.get(event.project) ?? []
-      rows.push(event)
-      byProject.set(event.project, rows)
+    if (response.status === 409) {
+      // Another client is draining; try again shortly without an error.
+      retryAt = Date.now() + 15_000
+      return
     }
-    for (const [project, rows] of byProject) {
-      const payload = rows[0]?.payload as { session_id?: string } | undefined
-      const session = payload?.session_id
-        ? await ctx.session.get({ sessionID: payload.session_id }).catch(() => undefined)
-        : undefined
-      const model = observerModel(session?.model ?? ctx.model?.default?.())
-      if (!model && !OBSERVER_URL) {
-        log("INFO", `drain skipped ${project}: no model`)
-        continue
-      }
-      const transcript = rows
-        .map((row) => `${row.kind} ${JSON.stringify(row.payload).slice(0, 500)}`)
-        .join("\n")
-        .slice(0, 6000)
-      const text = await generateObserverText(
-        ctx,
-        "Turn these tool events into memory facts. Return ONLY a JSON array of up to 5 objects " +
-          '{type, title, fact}. type is "decision", "change", or "gotcha". title is under 12 words. ' +
-          "fact is one sentence. Omit reads, searches, and anything git history would show. " +
-          "If nothing is worth keeping, return [].\n\n" +
-          transcript,
-        model,
-      )
-      const observed = await fetch(`${REST_URL}/observe`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ project, eventIds: rows.map((row) => row.id), text }),
-        signal: AbortSignal.timeout(2000),
-      })
-      if (!observed.ok) throw new Error(`observe ${project} failed: ${observed.status}`)
-      const body = (await observed.json().catch(() => ({}))) as { parsed?: boolean }
-      if (body.parsed === false) throw new Error(`observe ${project}: unparsed output`)
-      log("INFO", `observed ${rows.length} events for ${project}`)
+    if (!response.ok) throw new Error(`drain ${response.status}`)
+    const body = (await response.json()) as {
+      events?: number
+      stored?: number
+      unparsed?: number
     }
+    if (body.unparsed) {
+      // Retrying immediately would spin on the same batch.
+      retryAt = Date.now() + 5 * 60_000
+      log("ERROR", `drain: ${body.unparsed} project(s) returned unparsed output`)
+      return
+    }
+    if (body.events) log("INFO", `drained ${body.events} events, stored ${body.stored ?? 0}`)
     retryAt = 0
   } catch (error) {
     retryAt = Date.now() + 5 * 60_000
@@ -480,11 +425,11 @@ async function drainPending(ctx: PluginV2Context): Promise<void> {
 
 let drainTimer: ReturnType<typeof setTimeout> | undefined
 
-function scheduleDrain(ctx: PluginV2Context): void {
+function scheduleDrain(): void {
   if (drainTimer) return
   drainTimer = setTimeout(() => {
     drainTimer = undefined
-    void drainPending(ctx)
+    void drainPending()
   }, 5_000)
 }
 
@@ -528,7 +473,7 @@ export default {
     if (ctx.tool?.hook) {
       void ctx.tool.hook("execute.after", (event) => {
         void ingestTool(ctx, event)
-          .then(() => scheduleDrain(ctx))
+          .then(() => scheduleDrain())
           .catch((error) =>
             log("ERROR", `ingest failed: ${error instanceof Error ? error.message : String(error)}`),
           )
@@ -547,7 +492,7 @@ export default {
       log("INFO", "session.hook missing; index injection disabled")
     }
     const sweep = setInterval(() => {
-      void drainPending(ctx)
+      void drainPending()
       const now = Date.now()
       for (const [sessionID, seenAt] of lastSeen) {
         if (now - seenAt < IDLE_GRACE_MS) continue

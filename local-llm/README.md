@@ -37,13 +37,15 @@ Add to the repo `.env` (see `.env.example`):
 
 ```bash
 DISTILL_MEM_LLM_MODEL_PATH=/absolute/path/to/model.gguf
-# DISTILL_MEM_LLM_HOST=localhost
+# DISTILL_MEM_LLM_HOST=0.0.0.0
 # DISTILL_MEM_LLM_PORT=3838
 # DISTILL_MEM_LLM_ENABLED=true
 # DISTILL_MEM_LLM_BIN=/path/to/llama-server
 ```
 
-The endpoint is `http://${DISTILL_MEM_LLM_HOST}:${DISTILL_MEM_LLM_PORT}/v1`.
+The launcher binds `0.0.0.0:${DISTILL_MEM_LLM_PORT}` so the distill-mem container
+can reach it through `host.docker.internal`. The server-side client URL is
+`DISTILL_MEM_LLM_URL` (default `http://host.docker.internal:3838/v1`).
 
 ## Run
 
@@ -58,16 +60,16 @@ make llm-stop     # stop only a server this repo started
 best-effort. If it fails, the stack still starts and prints a warning; the
 observer falls back to the OpenCode model.
 
-Tell the OpenCode plugin where the endpoint is (in the environment that starts
-OpenCode, not the MCP container):
+The server, not the OpenCode plugin, calls the endpoint. Set it in `.env` (the
+container reads it from there):
 
 ```bash
-export DISTILL_OBSERVER_URL=http://localhost:3838/v1
-opencode service restart
+DISTILL_MEM_LLM_URL=http://host.docker.internal:3838/v1
+DISTILL_MEM_LLM_MODEL=gemma-4-e4b   # optional; else the first model from /v1/models
 ```
 
-`DISTILL_OBSERVER_MODEL` is optional; when unset the plugin uses the first model
-reported by `/v1/models`.
+No shell export or `opencode service restart` is needed; the plugin only talks
+to distill-mem.
 
 ## Behaviour
 

@@ -5,7 +5,7 @@ set -euo pipefail
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 MODEL="${DISTILL_MEM_LLM_MODEL_PATH:-}"
-HOST="${DISTILL_MEM_LLM_HOST:-localhost}"
+HOST="${DISTILL_MEM_LLM_HOST:-0.0.0.0}"
 PORT="${DISTILL_MEM_LLM_PORT:-3838}"
 BIN="${DISTILL_MEM_LLM_BIN:-}"
 

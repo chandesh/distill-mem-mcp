@@ -119,3 +119,53 @@ export function applyObserverText(
   }
   return { stored, parsed };
 }
+
+export const OBSERVER_PROMPT =
+  'Turn these tool events into memory facts. Return ONLY a JSON array of up to 5 objects ' +
+  '{type, title, fact}. type is "decision", "change", or "gotcha". title is under 12 words. ' +
+  'fact is one sentence. Omit reads, searches, and anything git history would show. ' +
+  'If nothing is worth keeping, return [].';
+
+export interface DrainResult {
+  projects: number;
+  events: number;
+  stored: number;
+  unparsed: number;
+}
+
+/**
+ * One consolidation pass over up to `limit` pending events. The caller owns the
+ * LLM so the server can swap endpoints without touching clients.
+ */
+export async function drainPendingEvents(
+  db: Database.Database,
+  generate: (prompt: string) => Promise<string>,
+  limit = 20,
+): Promise<DrainResult> {
+  const rows = listPendingEvents(db, undefined, limit);
+  const byProject = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const group = byProject.get(row.project) ?? [];
+    group.push(row);
+    byProject.set(row.project, group);
+  }
+  const result: DrainResult = { projects: 0, events: 0, stored: 0, unparsed: 0 };
+  for (const [project, group] of byProject) {
+    const transcript = group
+      .map((row) => `${row.kind} ${row.payload.slice(0, 500)}`)
+      .join('\n')
+      .slice(0, 6000);
+    const text = await generate(`${OBSERVER_PROMPT}\n\n${transcript}`);
+    const applied = applyObserverText(
+      db,
+      project,
+      group.map((row) => row.id),
+      text,
+    );
+    result.projects += 1;
+    result.events += group.length;
+    result.stored += applied.stored;
+    if (!applied.parsed) result.unparsed += 1;
+  }
+  return result;
+}

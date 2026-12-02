@@ -84,20 +84,20 @@ For automatic capture, install the session-capture plugin — it records a
 make install-plugin   # copies opencode-plugin/distill-capture.ts into ~/.config/opencode/plugins/
 ```
 
-The background observer uses the session model by default. To keep it off the
-coding model (and off a free quota), set a local model before starting OpenCode.
-For an OpenAI-compatible endpoint:
+The background observer runs on the server: the plugin only talks to distill-mem,
+and the server calls whichever OpenAI-compatible endpoint `DISTILL_MEM_LLM_URL`
+names. No environment variable is needed in the shell that starts OpenCode.
+
+Point the server at the local model in `.env`:
 
 ```bash
-export DISTILL_OBSERVER_URL=http://localhost:3838/v1
-export DISTILL_OBSERVER_MODEL=gemma-4-e4b   # optional; else the first model served is used
+DISTILL_MEM_LLM_URL=http://host.docker.internal:3838/v1   # default inside Docker
+DISTILL_MEM_LLM_MODEL=gemma-4-e4b                          # optional; else first model served
 ```
 
-For an Ollama model through OpenCode:
-
-```bash
-export DISTILL_OBSERVER_MODEL=ollama/qwen2.5-coder:7b
-```
+Any remote OpenAI-compatible provider works too — set its URL, model, and
+`DISTILL_MEM_LLM_API_KEY`. When the endpoint is unreachable, the server returns
+an error and the plugin falls back to the OpenCode session model.
 
 ### VS Code
 Add to `.vscode/mcp.json`:
@@ -125,7 +125,7 @@ Add to `.env`:
 
 ```bash
 DISTILL_MEM_LLM_MODEL_PATH=/absolute/path/to/model.gguf
-# DISTILL_MEM_LLM_HOST=localhost
+# DISTILL_MEM_LLM_HOST=0.0.0.0
 # DISTILL_MEM_LLM_PORT=3838
 # DISTILL_MEM_LLM_ENABLED=true
 # DISTILL_MEM_LLM_BIN=/path/to/llama-server
@@ -134,10 +134,13 @@ DISTILL_MEM_LLM_MODEL_PATH=/absolute/path/to/model.gguf
 | Variable | Required | Default |
 |---|---|---|
 | `DISTILL_MEM_LLM_MODEL_PATH` | yes, when enabled | none |
-| `DISTILL_MEM_LLM_HOST` | no | `localhost` |
+| `DISTILL_MEM_LLM_HOST` | no | `0.0.0.0` (bind) |
 | `DISTILL_MEM_LLM_PORT` | no | `3838` |
 | `DISTILL_MEM_LLM_ENABLED` | no | `true` when the model path is set |
 | `DISTILL_MEM_LLM_BIN` | no | local build or `llama-server` on `PATH` |
+| `DISTILL_MEM_LLM_URL` | no | `http://host.docker.internal:3838/v1` (server-side) |
+| `DISTILL_MEM_LLM_MODEL` | no | first model from `GET /models` |
+| `DISTILL_MEM_LLM_API_KEY` | no | none (sent as `Authorization: Bearer`) |
 
 `make start`, `make up`, `make restart`, and `make dev` start it best-effort. If
 it fails, the stack still starts, prints a warning with the next checks, and the
@@ -156,13 +159,10 @@ make llm-stop     # stop only a server this repo started
 leaves even an owned one running. Set `DISTILL_MEM_LLM_ENABLED=false` to opt out.
 
 The MCP container cannot start a host model server, so with Docker use the Make
-targets on the host. Point the plugin at the endpoint in the environment that
-starts OpenCode:
-
-```bash
-export DISTILL_OBSERVER_URL=http://localhost:3838/v1
-opencode service restart
-```
+targets on the host. The container reaches it through `host.docker.internal`, so
+the launcher binds `0.0.0.0` by default. Because that endpoint has no auth, keep
+it on a trusted machine/network. No shell export is required — the server owns
+the connection.
 
 Troubleshooting (invalid model path, port in use, `localhost`/IPv6, old
 `llama.cpp` builds) is in [`local-llm/README.md`](local-llm/README.md).

@@ -8,10 +8,16 @@ STATE_DIR="${DISTILL_MEM_LLM_STATE_DIR:-$ROOT/local-llm}"
 PID_FILE="$STATE_DIR/llm.pid"
 LOG_FILE="$STATE_DIR/llm.log"
 MODEL="${DISTILL_MEM_LLM_MODEL_PATH:-}"
-HOST="${DISTILL_MEM_LLM_HOST:-localhost}"
+HOST="${DISTILL_MEM_LLM_HOST:-0.0.0.0}"
 PORT="${DISTILL_MEM_LLM_PORT:-3838}"
 READY_TIMEOUT="${DISTILL_MEM_LLM_READY_TIMEOUT:-120}"
-BASE_URL="http://$HOST:$PORT/v1"
+# 0.0.0.0 is a bind address, not a reachable one; health-check via loopback.
+if [ "$HOST" = "0.0.0.0" ] || [ "$HOST" = "::" ]; then
+  PROBE_HOST="localhost"
+else
+  PROBE_HOST="$HOST"
+fi
+BASE_URL="http://$PROBE_HOST:$PORT/v1"
 
 die() {
   echo "error: $*" >&2
@@ -31,8 +37,8 @@ healthy_at() {
 }
 
 healthy_any() {
-  healthy_at "$HOST:$PORT" && return 0
-  if [ "$HOST" = "localhost" ]; then
+  healthy_at "$PROBE_HOST:$PORT" && return 0
+  if [ "$PROBE_HOST" = "localhost" ]; then
     healthy_at "127.0.0.1:$PORT" && return 0
     healthy_at "[::1]:$PORT" && return 0
   fi
@@ -41,7 +47,7 @@ healthy_any() {
 
 port_busy() {
   local hp code
-  for hp in "$HOST:$PORT" "127.0.0.1:$PORT" "[::1]:$PORT"; do
+  for hp in "$PROBE_HOST:$PORT" "127.0.0.1:$PORT" "[::1]:$PORT"; do
     code="$(http_code "$hp" /health)"
     if [ -n "$code" ] && [ "$code" != "000" ]; then
       return 0

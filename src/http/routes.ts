@@ -3,7 +3,8 @@ import type Database from 'better-sqlite3';
 import express from 'express';
 import { getConfig } from '../config.js';
 import { cleanHookPayload, deriveProject } from '../core/capture.js';
-import { applyObserverText, listPendingEvents } from '../core/observe.js';
+import { generateText, llmEnabled } from '../core/llm.js';
+import { applyObserverText, drainPendingEvents, listPendingEvents } from '../core/observe.js';
 import { buildContextMarkdown, logTokenLedger } from '../core/retrieve.js';
 import { estimateTokens } from '../core/tokens.js';
 
@@ -119,6 +120,47 @@ export function createRouter(db: Database.Database, dbPath: string): express.Rou
     }
     const result = applyObserverText(db, project, eventIds, text);
     res.json(result);
+  });
+
+  // The server own the LLM connection; clients only ask it to consolidate.
+  let draining = false;
+
+  router.post('/drain', async (_req, res) => {
+    if (!llmEnabled(config)) {
+      res.status(503).json({ error: 'llm endpoint not configured' });
+      return;
+    }
+    if (draining) {
+      res.status(409).json({ error: 'drain already running' });
+      return;
+    }
+    draining = true;
+    try {
+      const result = await drainPendingEvents(db, (prompt) => generateText(prompt, config));
+      res.json(result);
+    } catch (err) {
+      res.status(502).json({ error: String(err) });
+    } finally {
+      draining = false;
+    }
+  });
+
+  // Session summaries: the client sends the prompt, the server talks to the LLM.
+  router.post('/llm/chat', async (req, res) => {
+    const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt : '';
+    if (!prompt) {
+      res.status(400).json({ error: 'prompt required' });
+      return;
+    }
+    if (!llmEnabled(config)) {
+      res.status(503).json({ error: 'llm endpoint not configured' });
+      return;
+    }
+    try {
+      res.json({ text: await generateText(prompt, config) });
+    } catch (err) {
+      res.status(502).json({ error: String(err) });
+    }
   });
 
   router.get('/context', (req, res) => {

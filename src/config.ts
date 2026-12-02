@@ -13,6 +13,14 @@ const envSchema = z.object({
   DISTILL_INGEST_OUTPUT_CAP: z.coerce.number().int().min(256).max(100000).default(2000),
   DISTILL_EVENT_RETENTION: z.coerce.number().int().min(100).max(1000000).default(5000),
   DISTILL_LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+  /** Any OpenAI-compatible base URL, e.g. http://host.docker.internal:3838/v1. Unset disables observation. */
+  DISTILL_MEM_LLM_URL: z.string().trim().optional(),
+  /** Optional off-switch; false/0/no/off disables observation even when a URL is set. */
+  DISTILL_MEM_LLM_ENABLED: z.string().trim().optional(),
+  /** Model id; when unset the first model from GET /models is used. */
+  DISTILL_MEM_LLM_MODEL: z.string().trim().optional(),
+  DISTILL_MEM_LLM_API_KEY: z.string().trim().optional(),
+  DISTILL_MEM_LLM_TIMEOUT_MS: z.coerce.number().int().min(1000).max(600000).default(120000),
 });
 
 export type Config = z.infer<typeof envSchema>;
