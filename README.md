@@ -141,7 +141,9 @@ DISTILL_MEM_LLM_MODEL_PATH=/absolute/path/to/model.gguf
 
 `make start`, `make up`, `make restart`, and `make dev` start it best-effort. If
 it fails, the stack still starts, prints a warning with the next checks, and the
-observer falls back to the OpenCode model.
+observer falls back to the OpenCode model. `make init` builds `llama.cpp` when
+the model path is set; `make llm-build` builds it on demand, and setting
+`DISTILL_MEM_LLM_BIN` to an existing binary skips the build.
 
 ```bash
 make llm-start    # start or reuse

@@ -14,6 +14,12 @@ launcher; the model and the `llama.cpp` build stay out of git.
 
 ## Build llama.cpp
 
+`make init` builds it automatically when `DISTILL_MEM_LLM_MODEL_PATH` is set.
+Run `make llm-build` to build on demand. If you already have a `llama-server`
+binary, set `DISTILL_MEM_LLM_BIN` and the build is skipped.
+
+To build manually:
+
 ```bash
 git clone https://github.com/ggml-org/llama.cpp local-llm/llama.cpp
 cmake -S local-llm/llama.cpp -B local-llm/llama.cpp/build \

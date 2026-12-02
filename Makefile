@@ -15,6 +15,17 @@ endif
 
 LLM := ./scripts/local-llm.sh
 
+# Local llama.cpp build used by the optional observer.
+LLAMA_DIR ?= local-llm/llama.cpp
+LLAMA_BIN ?= $(LLAMA_DIR)/build/bin/llama-server
+LLAMA_REPO ?= https://github.com/ggml-org/llama.cpp
+UNAME_S := $(shell uname -s)
+ifeq ($(UNAME_S),Darwin)
+LLAMA_GPU := -DGGML_METAL=ON
+else
+LLAMA_GPU := -DGGML_METAL=OFF
+endif
+
 # Pass local-LLM settings from .env through to the lifecycle script.
 export DISTILL_MEM_LLM_MODEL_PATH DISTILL_MEM_LLM_HOST DISTILL_MEM_LLM_PORT
 export DISTILL_MEM_LLM_ENABLED DISTILL_MEM_LLM_BIN DISTILL_MEM_LLM_NGL
@@ -22,13 +33,27 @@ export DISTILL_MEM_LLM_CTX DISTILL_MEM_LLM_READY_TIMEOUT DISTILL_MEM_LLM_STATE_D
 
 .DEFAULT_GOAL := help
 
-.PHONY: help init build up start down restart rebuild logs ps shell health dev test lint typecheck check db-shell backup restore stats mcp-add mcp-add-stdio mcp-inspect hooks-print install-plugin clean nuke consolidate llm-start llm-stop llm-status llm-logs llm-warn
+.PHONY: help init build up start down restart rebuild logs ps shell health dev test lint typecheck check db-shell backup restore stats mcp-add mcp-add-stdio mcp-inspect hooks-print install-plugin clean nuke consolidate llm-build llm-start llm-stop llm-status llm-logs llm-warn
 
 install-plugin: ## Install the OpenCode session-capture plugin into ~/.config/opencode/plugins
 	@scripts/install-opencode-plugin.sh
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
+
+llm-build: ## Clone and build llama.cpp for the local LLM (skips when already available)
+	@set -e; \
+	if [ -n "$(DISTILL_MEM_LLM_BIN)" ] && [ -x "$(DISTILL_MEM_LLM_BIN)" ]; then \
+	  echo "using DISTILL_MEM_LLM_BIN=$(DISTILL_MEM_LLM_BIN)"; \
+	elif [ -x "$(LLAMA_BIN)" ]; then \
+	  echo "llama-server already built at $(LLAMA_BIN)"; \
+	else \
+	  command -v git >/dev/null 2>&1 || { echo "git is required to build llama.cpp" >&2; exit 1; }; \
+	  command -v cmake >/dev/null 2>&1 || { echo "cmake is required; install it (brew install cmake / apt install cmake)" >&2; exit 1; }; \
+	  if [ ! -d "$(LLAMA_DIR)/.git" ]; then git clone --depth 1 $(LLAMA_REPO) $(LLAMA_DIR); fi; \
+	  cmake -S $(LLAMA_DIR) -B $(LLAMA_DIR)/build -DCMAKE_BUILD_TYPE=Release $(LLAMA_GPU) -DLLAMA_OPENSSL=OFF; \
+	  cmake --build $(LLAMA_DIR)/build --config Release -j; \
+	fi
 
 llm-start: ## Start the local LLM (reuses a healthy server)
 	@$(LLM) start
@@ -50,9 +75,14 @@ llm-warn:
 	@echo "  Check DISTILL_MEM_LLM_MODEL_PATH and DISTILL_MEM_LLM_PORT in .env"
 	@echo ""
 
-init: ## Copy .env.example to .env if missing and run npm ci
+init: ## Copy .env.example to .env if missing, install deps, build the local LLM when configured
 	@if [ ! -f .env ]; then cp .env.example .env; echo "Created .env"; fi
 	npm ci
+	@if [ -n "$(DISTILL_MEM_LLM_MODEL_PATH)" ] || [ "$(LLM_SETUP)" = "1" ]; then \
+	  $(MAKE) --no-print-directory llm-build || echo "WARNING: local LLM build failed; fix the error above and run 'make llm-build'"; \
+	else \
+	  echo "Skipping local LLM build (set DISTILL_MEM_LLM_MODEL_PATH in .env, then run 'make llm-build')"; \
+	fi
 
 build: ## Build the Docker image
 	docker build -t $(IMAGE) .
