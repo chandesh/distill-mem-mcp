@@ -102,7 +102,7 @@ model. `/drain` and `/llm/chat` are the only model callers.
 | Model reply unparseable or containing invalid rows | Batch stays pending and is retried; stored facts are not duplicated. |
 | Drain slower than the client | Server stops between projects at its own deadline and returns partial counts with `timedOut`. A single model call that exceeds its slice is a `502`. |
 | Already draining | Second request gets `409`; the plugin retries in 15 seconds. |
-| `DISTILL_API_KEY` mismatch | `401`; `/health` stays open. |
+| `DISTILL_API_KEY` mismatch | `401` on REST routes; `/health` stays open. `/mcp` is not key-protected. |
 | Local LLM exits or is misconfigured | `make start`/`restart` still start the container and print checks. |
 
 ## Data flow for memory injection

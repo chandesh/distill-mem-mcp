@@ -24,7 +24,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for diagrams and flow.
 
 | Route | Purpose |
 |---|---|
-| `GET /health` | Liveness and DB path. The only route never behind `DISTILL_API_KEY`. |
+| `GET /health` | Liveness and DB path. Never behind `DISTILL_API_KEY`. |
 | `POST /ingest` | Clean, dedupe, and store one tool or hook payload as an event. |
 | `GET /events/pending` | List stored events that have not been consolidated. |
 | `POST /observe` | Apply supplied model text to specific events. Used by tests and manual repair. |
@@ -33,7 +33,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for diagrams and flow.
 | `GET /context` | Build the budgeted markdown index for a project. |
 | `GET /stats` | Row counts, pending events, and token-ledger totals. |
 
-When `DISTILL_API_KEY` is set, every route except `/health` requires it as `x-api-key` (or `Authorization: Bearer`).
+When `DISTILL_API_KEY` is set, every REST route except `/health` requires it as `x-api-key` (or `Authorization: Bearer`). The MCP endpoint at `/mcp` is not currently key-protected; Docker publishes the port on `127.0.0.1` only, so keep the endpoint local.
 
 ## Token-cost philosophy
 
@@ -119,7 +119,8 @@ The background observer runs on the server: the plugin only talks to distill-mem
 and the server calls whichever OpenAI-compatible endpoint `DISTILL_MEM_LLM_URL`
 names. No LLM variable is needed in the shell that starts OpenCode. If you set
 `DISTILL_API_KEY`, export it in that shell too — the plugin sends it as
-`x-api-key`, and the server rejects every route except `/health` without it.
+`x-api-key` for its REST calls, and the server rejects REST routes except
+`/health` without it.
 
 Point the server at the local model in `.env`:
 
