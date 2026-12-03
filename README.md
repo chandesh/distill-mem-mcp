@@ -31,7 +31,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for diagrams and flow.
 | `POST /drain` | Run one bounded consolidation pass: pending events → model → facts. |
 | `POST /llm/chat` | Proxy one prompt to the server-side OpenAI-compatible endpoint. |
 | `GET /context` | Build the budgeted markdown index for a project. |
-| `GET /stats` | Row counts, pending events, and token-ledger totals. |
+| `GET /stats` | Row counts, DB size (`dbSize`, e.g. `3.2 MB`), pending events, token-ledger totals, and a per-project breakdown (`countByProjects`) of memory count, token in/out/saved, and a human-readable memory size (`approxMemSize`, e.g. `36.7 KB`). |
 
 When `DISTILL_API_KEY` is set, every REST route except `/health` requires it as `x-api-key` (or `Authorization: Bearer`). The MCP endpoint at `/mcp` is not currently key-protected; Docker publishes the port on `127.0.0.1` only, so keep the endpoint local.
 

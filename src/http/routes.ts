@@ -1,4 +1,3 @@
-import { statSync } from 'node:fs';
 import type Database from 'better-sqlite3';
 import express from 'express';
 import { getConfig } from '../config.js';
@@ -6,6 +5,7 @@ import { cleanHookPayload, deriveProject } from '../core/capture.js';
 import { generateText, LlmUnavailableError, llmEnabled } from '../core/llm.js';
 import { applyObserverText, drainPendingEvents, listPendingEvents } from '../core/observe.js';
 import { buildContextMarkdown, logTokenLedger } from '../core/retrieve.js';
+import { statsSnapshot } from '../core/stats.js';
 import { estimateTokens } from '../core/tokens.js';
 import { createLogger } from '../log.js';
 
@@ -214,52 +214,7 @@ export function createRouter(db: Database.Database, dbPath: string): express.Rou
 
   router.get('/stats', (req, res) => {
     const project = req.query.project ? String(req.query.project) : undefined;
-    const scope = project ? 'WHERE project = ?' : '';
-    const args = project ? [project] : [];
-    const entityCount = (
-      db.prepare(`SELECT COUNT(*) AS c FROM entities ${scope}`).get(...args) as { c: number }
-    ).c;
-    const obsCount = (
-      db
-        .prepare(
-          `SELECT COUNT(*) AS c FROM observations o JOIN entities e ON e.id=o.entity_id ${project ? 'WHERE e.project = ?' : ''}`,
-        )
-        .get(...args) as { c: number }
-    ).c;
-    const relCount = (
-      db
-        .prepare(
-          `SELECT COUNT(*) AS c FROM relations r JOIN entities e ON e.id=r.from_entity_id ${project ? 'WHERE e.project = ?' : ''}`,
-        )
-        .get(...args) as { c: number }
-    ).c;
-    const eventCount = (
-      db.prepare(`SELECT COUNT(*) AS c FROM events ${scope}`).get(...args) as { c: number }
-    ).c;
-    let dbSize = 0;
-    try {
-      dbSize = statSync(dbPath).size;
-    } catch {
-      dbSize = 0;
-    }
-    const ledger = db
-      .prepare(
-        `SELECT kind, SUM(tokens_in) AS tokenIn, SUM(tokens_out) AS tokenOut FROM token_ledger ${scope} GROUP BY kind`,
-      )
-      .all(...args) as Array<{ kind: string; tokenIn: number; tokenOut: number }>;
-    const savedRow = db
-      .prepare(`SELECT COALESCE(SUM(tokens_in - tokens_out), 0) AS s FROM token_ledger ${scope}`)
-      .get(...args) as { s: number };
-    const dbSzeGB = dbSize / 1024 / 1024 / 1024;
-    res.json({
-      entities: entityCount,
-      observations: obsCount,
-      relations: relCount,
-      events: eventCount,
-      dbSzeGB,
-      ledger,
-      tokensSaved: savedRow.s,
-    });
+    res.json(statsSnapshot(db, dbPath, project));
   });
 
   return router;

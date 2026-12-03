@@ -87,6 +87,7 @@ model. `/drain` and `/llm/chat` are the only model callers.
   - `retrieve.ts` — ranking, index rendering, context budget, ledger.
   - `tokens.ts`, `decay.ts` — estimation and time decay.
   - `observe.ts` — fact parsing, transactional apply, bounded drain.
+  - `stats.ts` — `/stats` snapshot: counts, DB sizing, per-project memory and token breakdown.
   - `llm.ts` — OpenAI-compatible client, model discovery, availability errors.
 - **Logging** `src/log.ts`: level-filtered stderr only (`DISTILL_LOG_LEVEL`). Stdio mode keeps stdout protocol-only.
 - **Host lifecycle** `scripts/local-llm.sh`: builds/starts/stops the optional

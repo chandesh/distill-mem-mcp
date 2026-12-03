@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
-import { statSync } from 'node:fs';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import { getConfig } from '../config.js';
 import { type EntityRef, resolveEntity } from '../core/resolve.js';
 import { getEntityDetails, search } from '../core/retrieve.js';
+import { statsSnapshot } from '../core/stats.js';
 import { logged } from './log.js';
 
 const OBSERVATION_REF_ERROR = 'observation refs must be numeric ids; call get to find the id';
@@ -284,63 +284,17 @@ export function registerTools(server: McpServer, db: Database.Database, dbPath: 
   server.registerTool(
     'stats',
     {
-      description: 'Counts, DB size, and recent token ledger totals.',
+      description: 'Counts, DB size, token totals, and a per-project breakdown.',
       inputSchema: z.object({
         project: z.string().optional(),
       }),
     },
     logged('stats', async (input) => {
-      const project = input.project;
-      const scope = project ? 'WHERE project = ?' : '';
-      const args = project ? [project] : [];
-      const entityCount = (
-        db.prepare(`SELECT COUNT(*) AS c FROM entities ${scope}`).get(...args) as { c: number }
-      ).c;
-      const obsCount = (
-        db
-          .prepare(
-            `SELECT COUNT(*) AS c FROM observations o JOIN entities e ON e.id=o.entity_id ${project ? 'WHERE e.project = ?' : ''}`,
-          )
-          .get(...args) as { c: number }
-      ).c;
-      const relCount = (
-        db
-          .prepare(
-            `SELECT COUNT(*) AS c FROM relations r JOIN entities e ON e.id=r.from_entity_id ${project ? 'WHERE e.project = ?' : ''}`,
-          )
-          .get(...args) as { c: number }
-      ).c;
-      const eventCount = (
-        db.prepare(`SELECT COUNT(*) AS c FROM events ${scope}`).get(...args) as { c: number }
-      ).c;
-      let dbSize = 0;
-      try {
-        dbSize = statSync(dbPath).size;
-      } catch {
-        dbSize = 0;
-      }
-      const ledger = db
-        .prepare(
-          `SELECT kind, SUM(tokens_in) AS tokenIn, SUM(tokens_out) AS tokenOut FROM token_ledger ${scope} GROUP BY kind`,
-        )
-        .all(...args) as Array<{ kind: string; tokenIn: number; tokenOut: number }>;
-      const savedRow = db
-        .prepare(`SELECT COALESCE(SUM(tokens_in - tokens_out), 0) AS s FROM token_ledger ${scope}`)
-        .get(...args) as { s: number };
-      const dbSzeGB = dbSize / 1024 / 1024 / 1024;
       return {
         content: [
           {
             type: 'text',
-            text: JSON.stringify({
-              entities: entityCount,
-              observations: obsCount,
-              relations: relCount,
-              events: eventCount,
-              dbSzeGB,
-              ledger,
-              tokensSaved: savedRow.s,
-            }),
+            text: JSON.stringify(statsSnapshot(db, dbPath, input.project)),
           },
         ],
       };

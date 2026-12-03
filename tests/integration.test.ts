@@ -8,6 +8,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import express from 'express';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/config.js';
+import type { ProjectStats } from '../src/core/stats.js';
 import { closeDb, openDb } from '../src/db/index.js';
 import { createRouter } from '../src/http/routes.js';
 import { installRpcErrorLogging } from '../src/mcp/log.js';
@@ -70,6 +71,34 @@ describe('integration', () => {
     expect(r.status).toBe(200);
     const j = await r.json();
     expect(j.status).toBe('ok');
+  });
+
+  it('stats reports per-project counts and token totals', async () => {
+    const ingested = await fetch(`${baseUrl}/ingest`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        hook_event_name: 'PostToolUse',
+        tool_name: 'Bash',
+        tool_input: { command: 'echo stats' },
+        tool_response: 'x'.repeat(200),
+        cwd: '/tmp/statsproj',
+      }),
+    });
+    expect(ingested.status).toBe(200);
+
+    const stats = (await (await fetch(`${baseUrl}/stats?project=statsproj`)).json()) as {
+      dbSize: string;
+      countByProjects: ProjectStats[];
+    };
+    expect(stats.dbSize).toMatch(/^\d+(\.\d)? (B|KB|MB|GB)$/);
+    expect(stats.countByProjects).toHaveLength(1);
+    const entry = stats.countByProjects[0];
+    expect(entry.projectName).toBe('statsproj');
+    expect(entry.count).toBe(0);
+    expect(entry.tokenIn).toBeGreaterThan(0);
+    expect(entry.tokenSaved).toBe(entry.tokenIn - entry.tokenOut);
+    expect(entry.approxMemSize).toBe('0 B');
   });
 
   it('ingest and context', async () => {
