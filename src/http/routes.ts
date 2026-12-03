@@ -244,18 +244,19 @@ export function createRouter(db: Database.Database, dbPath: string): express.Rou
     }
     const ledger = db
       .prepare(
-        `SELECT kind, SUM(tokens_in) AS ti, SUM(tokens_out) AS toks FROM token_ledger ${scope} GROUP BY kind`,
+        `SELECT kind, SUM(tokens_in) AS tokenIn, SUM(tokens_out) AS tokenOut FROM token_ledger ${scope} GROUP BY kind`,
       )
-      .all(...args) as Array<{ kind: string; ti: number; toks: number }>;
+      .all(...args) as Array<{ kind: string; tokenIn: number; tokenOut: number }>;
     const savedRow = db
       .prepare(`SELECT COALESCE(SUM(tokens_in - tokens_out), 0) AS s FROM token_ledger ${scope}`)
       .get(...args) as { s: number };
+    const dbSzeGB = dbSize / 1024 / 1024 / 1024;
     res.json({
       entities: entityCount,
       observations: obsCount,
       relations: relCount,
       events: eventCount,
-      dbSizeBytes: dbSize,
+      dbSzeGB,
       ledger,
       tokensSaved: savedRow.s,
     });
