@@ -174,6 +174,8 @@ DISTILL_MEM_LLM_MODEL_PATH=/absolute/path/to/model.gguf
 | `DISTILL_MEM_LLM_PORT` | no | `3838` |
 | `DISTILL_MEM_LLM_ENABLED` | no | `true` when the model path or URL is set; only `true`/`1`/`yes`/`on` enable it |
 | `DISTILL_MEM_LLM_BIN` | no | local build or `llama-server` on `PATH` |
+| `DISTILL_MEM_LLM_CTX` | no | `8192` tokens per request |
+| `DISTILL_MEM_LLM_PARALLEL` | no | `4` slots (KV budget = `CTX` × slots) |
 | `DISTILL_MEM_LLM_URL` | no | `http://host.docker.internal:3838/v1` (server-side) |
 | `DISTILL_MEM_LLM_MODEL` | no | first model from `GET /models` |
 | `DISTILL_MEM_LLM_API_KEY` | no | none (sent as `Authorization: Bearer`) |

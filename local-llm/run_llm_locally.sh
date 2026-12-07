@@ -7,6 +7,8 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 MODEL="${DISTILL_MEM_LLM_MODEL_PATH:-}"
 HOST="${DISTILL_MEM_LLM_HOST:-0.0.0.0}"
 PORT="${DISTILL_MEM_LLM_PORT:-3838}"
+CTX="${DISTILL_MEM_LLM_CTX:-8192}"
+PARALLEL="${DISTILL_MEM_LLM_PARALLEL:-4}"
 BIN="${DISTILL_MEM_LLM_BIN:-}"
 
 if [ -z "$MODEL" ]; then
@@ -32,5 +34,6 @@ exec "$BIN" \
   --host "$HOST" \
   --port "$PORT" \
   -ngl "${DISTILL_MEM_LLM_NGL:-99}" \
-  -c "${DISTILL_MEM_LLM_CTX:-8192}" \
+  -c "$((CTX * PARALLEL))" \
+  -np "$PARALLEL" \
   --jinja
