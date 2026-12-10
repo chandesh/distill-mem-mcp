@@ -9,7 +9,10 @@ backups
 *.db-shm
 coverage
 .DS_Store
+local-llm
 tests
+.codegraph
+.scratch
 docs
 hooks
 Makefile
