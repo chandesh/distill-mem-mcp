@@ -34,7 +34,7 @@ export DISTILL_MEM_LLM_CTX DISTILL_MEM_LLM_PARALLEL DISTILL_MEM_LLM_READY_TIMEOU
 
 .DEFAULT_GOAL := help
 
-.PHONY: help init build up start down restart rebuild logs ps shell health dev test lint typecheck check db-shell backup restore stats mcp-add mcp-add-stdio mcp-inspect hooks-print install-plugin clean nuke llm-build llm-start llm-stop llm-status llm-logs llm-warn
+.PHONY: help init build up start down restart rebuild logs ps status shell health dev test lint typecheck check db-shell backup restore stats mcp-add mcp-add-stdio mcp-inspect hooks-print install-plugin clean nuke llm-build llm-start llm-stop llm-status llm-logs llm-warn
 
 install-plugin: ## Install the OpenCode session-capture plugin into ~/.config/opencode/plugins
 	@scripts/install-opencode-plugin.sh
@@ -136,6 +136,10 @@ logs: ## Follow distill-mem [mcp] and local LLM [llm] logs
 
 ps: ## Show container status
 	docker compose ps
+
+status: ## Show distill-mem container and local LLM status
+	@docker compose ps
+	@$(LLM) status
 
 shell: ## Open a shell in the running container
 	docker compose exec distill-mem sh
