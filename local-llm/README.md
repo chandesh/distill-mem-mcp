@@ -66,7 +66,7 @@ container reads it from there):
 
 ```bash
 DISTILL_MEM_LLM_URL=http://host.docker.internal:3838/v1
-DISTILL_MEM_LLM_MODEL=gemma-4-e4b   # optional; else the first model from /v1/models
+DISTILL_MEM_LLM_MODEL=gemma-4-12b-it-qat   # optional; else the first model from /v1/models
 ```
 
 No shell export or `opencode service restart` is needed; the plugin only talks

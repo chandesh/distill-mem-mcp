@@ -126,7 +126,7 @@ Point the server at the local model in `.env`:
 
 ```bash
 DISTILL_MEM_LLM_URL=http://host.docker.internal:3838/v1   # default inside Docker
-DISTILL_MEM_LLM_MODEL=gemma-4-e4b                          # optional; else first model served
+DISTILL_MEM_LLM_MODEL=gemma-4-12b-it-qat                  # optional; else first model served
 ```
 
 Any remote OpenAI-compatible provider works too — set its URL, model, and

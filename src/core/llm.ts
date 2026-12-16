@@ -81,6 +81,9 @@ export async function generateText(prompt: string, config: Config = getConfig())
         temperature: 0,
         stream: false,
         messages: [{ role: 'user', content: prompt }],
+        // Gemma 4 templates think by default; the trace fills reasoning_content and never
+        // answers, so the drain times out. Ignored by servers without the kwarg.
+        chat_template_kwargs: { enable_thinking: false },
       }),
       signal: AbortSignal.timeout(config.DISTILL_MEM_LLM_TIMEOUT_MS),
     });

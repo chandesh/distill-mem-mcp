@@ -102,6 +102,7 @@ describe('server-side llm', () => {
     const text = await generateText('hello', config);
     expect(text).toBe(FACT_JSON);
     expect(lastBody?.model).toBe('stub-model');
+    expect(lastBody?.chat_template_kwargs).toEqual({ enable_thinking: false });
     expect(lastAuth).toBe('Bearer secret-key');
   });
 
